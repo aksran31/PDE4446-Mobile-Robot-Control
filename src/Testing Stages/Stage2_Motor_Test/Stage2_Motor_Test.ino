@@ -1,68 +1,36 @@
-
-/*
-  PDE4446 MOTION CONTROL COURSEWORK
-  STAGE 2: MOTOR TEST
-
-  Controller: SparkFun RedBoard / Arduino Uno
-  Chassis: TI-RSLK MAX
-
-  LEFT MOTOR:
-  DIR = D7
-  PWM = D5
-
-  RIGHT MOTOR:
-  DIR = D8
-  PWM = D6
-
-  SAFETY:
-  Keep robot wheels raised during testing.
-*/
-
-// ---------------- MOTOR PINS ----------------
-
+//Final working Test
 const int LEFT_DIR = 7;
 const int LEFT_PWM = 5;
 
 const int RIGHT_DIR = 8;
 const int RIGHT_PWM = 6;
 
-// ---------------- TEST SPEED ----------------
-
-// Low speed for initial testing
-const int TEST_SPEED = 55;
-
-// ---------------- MOTOR FUNCTIONS ----------------
+const int SPEED = 55;
 
 void stopMotors() {
-
   analogWrite(LEFT_PWM, 0);
   analogWrite(RIGHT_PWM, 0);
-
 }
 
-void leftMotor(int direction, int speed) {
-
-  digitalWrite(LEFT_DIR, direction);
-
-  analogWrite(
-    LEFT_PWM,
-    constrain(speed, 0, 255)
-  );
-
+void leftForward() {
+  digitalWrite(LEFT_DIR, LOW);
+  analogWrite(LEFT_PWM, SPEED);
 }
 
-void rightMotor(int direction, int speed) {
-
-  digitalWrite(RIGHT_DIR, direction);
-
-  analogWrite(
-    RIGHT_PWM,
-    constrain(speed, 0, 255)
-  );
-
+void leftReverse() {
+  digitalWrite(LEFT_DIR, HIGH);
+  analogWrite(LEFT_PWM, SPEED);
 }
 
-// ---------------- SETUP ----------------
+void rightForward() {
+  digitalWrite(RIGHT_DIR, LOW);
+  analogWrite(RIGHT_PWM, SPEED);
+}
+
+void rightReverse() {
+  digitalWrite(RIGHT_DIR, HIGH);
+  analogWrite(RIGHT_PWM, SPEED);
+}
 
 void setup() {
 
@@ -76,83 +44,48 @@ void setup() {
 
   stopMotors();
 
-  Serial.println("==============================");
-  Serial.println("PDE4446 MOTOR TEST");
-  Serial.println("==============================");
-
-  delay(2000);
+  Serial.println("DIRECTION TEST READY");
 
 }
 
-// ---------------- MAIN TEST ----------------
-
 void loop() {
 
-  // TEST 1: LEFT MOTOR FORWARD
-
-  Serial.println("TEST 1: LEFT MOTOR FORWARD");
-
-  rightMotor(HIGH, 0);
-  leftMotor(HIGH, TEST_SPEED);
-
+  Serial.println("LEFT FORWARD");
+  leftForward();
   delay(1000);
-
   stopMotors();
   delay(1500);
 
-
-  // TEST 2: LEFT MOTOR REVERSE
-
-  Serial.println("TEST 2: LEFT MOTOR REVERSE");
-
-  leftMotor(LOW, TEST_SPEED);
-
+  Serial.println("LEFT REVERSE");
+  leftReverse();
   delay(1000);
-
   stopMotors();
   delay(1500);
 
-
-  // TEST 3: RIGHT MOTOR FORWARD
-
-  Serial.println("TEST 3: RIGHT MOTOR FORWARD");
-
-  leftMotor(HIGH, 0);
-  rightMotor(HIGH, TEST_SPEED);
-
+  Serial.println("RIGHT FORWARD");
+  rightForward();
   delay(1000);
-
   stopMotors();
   delay(1500);
 
-
-  // TEST 4: RIGHT MOTOR REVERSE
-
-  Serial.println("TEST 4: RIGHT MOTOR REVERSE");
-
-  rightMotor(LOW, TEST_SPEED);
-
+  Serial.println("RIGHT REVERSE");
+  rightReverse();
   delay(1000);
-
   stopMotors();
   delay(1500);
 
+Serial.println("BOTH FORWARD");
 
-  // TEST 5: BOTH MOTORS FORWARD
+digitalWrite(LEFT_DIR, LOW);
+digitalWrite(RIGHT_DIR, LOW);
 
-  Serial.println("TEST 5: BOTH MOTORS FORWARD");
+analogWrite(LEFT_PWM, SPEED);
+analogWrite(RIGHT_PWM, SPEED);
 
-  leftMotor(HIGH, TEST_SPEED);
-  rightMotor(HIGH, TEST_SPEED);
+delay(1500);
 
-  delay(1500);
+stopMotors();
 
-  stopMotors();
-
-  Serial.println("ALL MOTOR TESTS COMPLETED");
-
-  Serial.println("Repeating in 5 seconds...");
-
-  delay(5000);
+  delay(3000);
 
 }
