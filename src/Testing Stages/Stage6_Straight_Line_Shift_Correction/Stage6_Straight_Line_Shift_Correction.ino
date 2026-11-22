@@ -35,7 +35,7 @@ const int MIN_SPEED = 50;
 const int MAX_SPEED = 100;
 
 // Proportional correction strength
-const float KP = 10.0;
+const float KP = 2.0;
 
 // Encoder targets
 const long LEFT_TARGET =
