@@ -31,8 +31,11 @@ void setup() {
     RISING
   );
 
-  Serial.println("ENCODER TEST READY");
-  Serial.println("Rotate the wheels manually.");
+  Serial.println("================================");
+  Serial.println("   ENCODER CALIBRATION TEST");
+  Serial.println("================================");
+  Serial.println("Move the robot forward exactly 100 cm.");
+  Serial.println("Record the final encoder readings.");
 }
 
 void loop() {
