@@ -2,11 +2,15 @@
 /*
   PDE4446 - MOTION CONTROL COURSEWORK
   STAGE 6: STRAIGHT-LINE CALIBRATION
-  TEST: 100 CM WITH ENCODER SPEED CORRECTION
+  TEST: 100 CM WITH ENCODER CORRECTION
+        AND GRADUAL DECELERATION
 
-  Purpose:
-  Balance left and right wheel movement using
-  real-time encoder feedback.
+  Features:
+  - Encoder-based proportional correction
+  - Individual wheel speed control
+  - Gradual slowdown near the target
+  - Individual motor stopping at target
+  - Serial Monitor diagnostics
 
   Motor direction:
   LOW  = Forward
@@ -22,20 +26,23 @@ const int RIGHT_PWM = 6;
 const int LEFT_ENCODER = 2;
 const int RIGHT_ENCODER = 3;
 
-// Confirmed encoder calibration
+// Encoder calibration
 const float LEFT_TICKS_PER_CM = 15.30;
 const float RIGHT_TICKS_PER_CM = 15.69;
 
 // Test distance
 const float TEST_DISTANCE_CM = 100.0;
 
-// Motor speed settings
+// Motor settings
 const int BASE_SPEED = 70;
 const int MIN_SPEED = 50;
 const int MAX_SPEED = 100;
 
-// Proportional correction strength
+// Proportional correction
 const float KP = 2.0;
+
+// Start deceleration this far from target
+const float DECEL_DISTANCE_CM = 20.0;
 
 // Encoder targets
 const long LEFT_TARGET =
@@ -43,6 +50,12 @@ const long LEFT_TARGET =
 
 const long RIGHT_TARGET =
   TEST_DISTANCE_CM * RIGHT_TICKS_PER_CM;
+
+const long LEFT_DECEL_TICKS =
+  DECEL_DISTANCE_CM * LEFT_TICKS_PER_CM;
+
+const long RIGHT_DECEL_TICKS =
+  DECEL_DISTANCE_CM * RIGHT_TICKS_PER_CM;
 
 volatile long leftCount = 0;
 volatile long rightCount = 0;
@@ -58,14 +71,14 @@ void rightEncoderISR() {
 }
 
 
-// Stop both motors simultaneously
+// Stop both motors
 void stopMotors() {
   analogWrite(LEFT_PWM, 0);
   analogWrite(RIGHT_PWM, 0);
 }
 
 
-// Reset encoder counts
+// Reset encoders
 void resetEncoders() {
   noInterrupts();
   leftCount = 0;
@@ -74,7 +87,7 @@ void resetEncoders() {
 }
 
 
-// Read encoder counts safely
+// Read encoders safely
 void readEncoders(long &left, long &right) {
   noInterrupts();
   left = leftCount;
@@ -83,31 +96,100 @@ void readEncoders(long &left, long &right) {
 }
 
 
-// Apply encoder-based speed correction
-void driveStraight(long left, long right) {
+// Calculate speed based on remaining distance
+int calculateDeceleration(
+  int requestedSpeed,
+  long remainingTicks,
+  long decelTicks
+) {
 
-  // Convert encoder counts into wheel distances
-  float leftDistance = left / LEFT_TICKS_PER_CM;
-  float rightDistance = right / RIGHT_TICKS_PER_CM;
+  if (remainingTicks <= 0) {
+    return 0;
+  }
+
+  // Before the deceleration zone
+  if (remainingTicks >= decelTicks) {
+    return min(requestedSpeed, BASE_SPEED);
+  }
+
+  // Gradually reduce the speed limit
+  float progress =
+    (float)remainingTicks / decelTicks;
+
+  int speedLimit =
+    MIN_SPEED +
+    (BASE_SPEED - MIN_SPEED) * progress;
+
+  speedLimit = constrain(
+    speedLimit,
+    MIN_SPEED,
+    BASE_SPEED
+  );
+
+  return min(requestedSpeed, speedLimit);
+}
+
+
+// Encoder-based straight-line controller
+void driveStraight(
+  long left,
+  long right,
+  int &leftSpeed,
+  int &rightSpeed
+) {
+
+  float leftDistance =
+    left / LEFT_TICKS_PER_CM;
+
+  float rightDistance =
+    right / RIGHT_TICKS_PER_CM;
 
   // Positive error means left wheel is ahead
   float error = leftDistance - rightDistance;
 
-  // Calculate speed correction
   float correction = KP * error;
 
-  // Adjust motor speeds
-  int leftSpeed = BASE_SPEED - correction;
-  int rightSpeed = BASE_SPEED + correction;
+  // Requested speeds from proportional correction
+  int requestedLeft =
+    BASE_SPEED - correction;
 
-  // Keep speeds within safe limits
-  leftSpeed = constrain(leftSpeed, MIN_SPEED, MAX_SPEED);
-  rightSpeed = constrain(rightSpeed, MIN_SPEED, MAX_SPEED);
+  int requestedRight =
+    BASE_SPEED + correction;
 
-  // Both motors move forward
+  requestedLeft = constrain(
+    requestedLeft,
+    MIN_SPEED,
+    MAX_SPEED
+  );
+
+  requestedRight = constrain(
+    requestedRight,
+    MIN_SPEED,
+    MAX_SPEED
+  );
+
+  // Calculate remaining encoder counts
+  long leftRemaining = LEFT_TARGET - left;
+  long rightRemaining = RIGHT_TARGET - right;
+
+  // Apply gradual deceleration separately
+  leftSpeed = calculateDeceleration(
+    requestedLeft,
+    leftRemaining,
+    LEFT_DECEL_TICKS
+  );
+
+  rightSpeed = calculateDeceleration(
+    requestedRight,
+    rightRemaining,
+    RIGHT_DECEL_TICKS
+  );
+
+  // Both motors forward
   digitalWrite(LEFT_DIR, LOW);
   digitalWrite(RIGHT_DIR, LOW);
 
+  // Stop each motor once its target is reached
   analogWrite(LEFT_PWM, leftSpeed);
   analogWrite(RIGHT_PWM, rightSpeed);
 }
@@ -140,10 +222,16 @@ void setup() {
 
   stopMotors();
 
-  Serial.println("================================");
-  Serial.println("STAGE 6 - STRAIGHT LINE CONTROL");
-  Serial.println("100 CM ENCODER CORRECTION TEST");
-  Serial.println("================================");
+  Serial.println("==============================");
+  Serial.println("STAGE 6 - DECELERATION TEST");
+  Serial.println("==============================");
+
+  Serial.print("KP: ");
+  Serial.println(KP);
+
+  Serial.print("Deceleration zone: ");
+  Serial.print(DECEL_DISTANCE_CM);
+  Serial.println(" cm");
 
   Serial.print("Left target: ");
   Serial.println(LEFT_TARGET);
@@ -158,46 +246,53 @@ void setup() {
 
   resetEncoders();
 
-  Serial.println();
-  Serial.println("ROBOT MOVING FORWARD");
-
   unsigned long startTime = millis();
-
   unsigned long lastPrint = 0;
+
+  Serial.println("ROBOT MOVING");
 
   while (true) {
 
     long left, right;
     readEncoders(left, right);
 
-    // Stop both motors when both targets are reached
-    if (left >= LEFT_TARGET && right >= RIGHT_TARGET) {
+    // Both targets reached
+    if (left >= LEFT_TARGET &&
+        right >= RIGHT_TARGET) {
       break;
     }
 
     // Timeout protection
-    if (millis() - startTime > 20000) {
+    if (millis() - startTime > 25000) {
       stopMotors();
       Serial.println("ERROR: MOVEMENT TIMEOUT");
       break;
     }
 
-    // Continuously balance wheel speeds
-    driveStraight(left, right);
+    int leftSpeed = 0;
+    int rightSpeed = 0;
+
+    driveStraight(
+      left,
+      right,
+      leftSpeed,
+      rightSpeed
+    );
 
     // Print progress every 250 ms
     if (millis() - lastPrint >= 250) {
 
-      float leftDistance = left / LEFT_TICKS_PER_CM;
-      float rightDistance = right / RIGHT_TICKS_PER_CM;
-
       Serial.print("Left: ");
-      Serial.print(leftDistance);
+      Serial.print(left / LEFT_TICKS_PER_CM);
 
       Serial.print(" cm | Right: ");
-      Serial.print(rightDistance);
+      Serial.print(right / RIGHT_TICKS_PER_CM);
 
-      Serial.println(" cm");
+      Serial.print(" cm | Left PWM: ");
+      Serial.print(leftSpeed);
+
+      Serial.print(" | Right PWM: ");
+      Serial.println(rightSpeed);
 
       lastPrint = millis();
     }
@@ -211,31 +306,22 @@ void setup() {
   readEncoders(finalLeft, finalRight);
 
   Serial.println();
-  Serial.println("================================");
-  Serial.println("100 CM CALIBRATION RESULTS");
-  Serial.println("================================");
+  Serial.println("==============================");
+  Serial.println("FINAL CALIBRATION RESULTS");
+  Serial.println("==============================");
 
-  Serial.print("Final Left Encoder: ");
+  Serial.print("Final left encoder: ");
   Serial.println(finalLeft);
 
-  Serial.print("Final Right Encoder: ");
+  Serial.print("Final right encoder: ");
   Serial.println(finalRight);
 
-  Serial.print("Left measured distance: ");
+  Serial.print("Left distance: ");
   Serial.print(finalLeft / LEFT_TICKS_PER_CM);
   Serial.println(" cm");
 
-  Serial.print("Right measured distance: ");
+  Serial.print("Right distance: ");
   Serial.print(finalRight / RIGHT_TICKS_PER_CM);
-  Serial.println(" cm");
-
-  Serial.print("Wheel distance difference: ");
-  Serial.print(
-    abs(
-      (finalLeft / LEFT_TICKS_PER_CM) -
-      (finalRight / RIGHT_TICKS_PER_CM)
-    )
-  );
   Serial.println(" cm");
 
   Serial.println("TEST COMPLETED");
@@ -243,5 +329,5 @@ void setup() {
 
 
 void loop() {
-  // Test runs once.
+  // Run once
 }
