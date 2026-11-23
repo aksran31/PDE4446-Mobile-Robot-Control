@@ -3,7 +3,7 @@
 
 // =====================================================
 // PDE4446 MOTION CONTROL COURSEWORK
-// Straight-line PID + verified avoidance + 6-10cm drift trim
+// Straight-line PID + 14cm chassis / 4cm gap / 2cm side bypass
 // =====================================================
 
 // ---------------- MOTOR PINS ----------------
@@ -44,8 +44,8 @@ const int NUMBER_OF_STOPS = 3;
 // ---------------- MOTOR SPEEDS & TUNING ----------------
 const int BASE_SPEED  = 135; // High speed for bonus time with straightness
 const int SLOW_SPEED  = 75;  // Slow down when approaching cone
-const int LEG_SPEED   = 80;  // Controlled speed on angled & side legs
-const int PIVOT_SPEED = 72;  // Controlled speed for 45-deg turns
+const int LEG_SPEED   = 80;  // Controlled speed on angled & 2cm side legs
+const int PIVOT_SPEED = 72;  // Controlled speed for ~45-deg turns
 
 const int MIN_ACTIVE_PWM = 48;
 const int MAX_DRIVE_PWM  = 165;
@@ -57,47 +57,44 @@ const int   LEFT_BIAS_OFFSET   = 0;    // Direct + / - PWM on left motor
 const int   RIGHT_BIAS_OFFSET  = 0;    // Direct + / - PWM on right motor
 
 // ---------------- PID STRAIGHT-LINE CONTROL ----------------
-// Slightly tighter gains to eliminate the remaining 6-10 cm drift
-const float KP = 3.25;
-const float KI = 0.08;
-const float KD = 0.50;
+const float KP = 2.85;
+const float KI = 0.04;
+const float KD = 0.40;
 
-const float INTEGRAL_LIMIT       = 12.0;
-const float INTEGRAL_DECAY       = 0.98;
-const float MAX_CORRECTION_RATIO = 0.30;
+const float INTEGRAL_LIMIT       = 10.0;
+const float INTEGRAL_DECAY       = 0.97;
+const float MAX_CORRECTION_RATIO = 0.28;
 
 // ---------------- DECELERATION ----------------
 const unsigned long DECEL_TIME = 550;
 const int MIN_DECEL_SPEED = 55;
 
-// ---------------- VERIFIED GEOMETRIC CLEARANCE MATH ----------------
+// ---------------- EXACT CHASSIS & CONE MATH ----------------
 // Chassis diameter = 14.0 cm -> radius = 7.0 cm
-// Obstacle = 13.0 cm x 13.0 cm x 16.5 cm -> half-width = 6.5 cm, length = 13.0 cm
-const int SLOW_DISTANCE_CM   = 48;
-const int SLOW_RELEASE_CM    = 58;
-const int DETECT_TRIGGER_CM  = 25;
-const int MIN_VALID_ECHO_CM  = 3;
+// Cone = 13.0 cm x 13.0 cm x 16.5 cm -> half-width = 6.5 cm
+// Trigger when chassis is 10 cm away from obstacle
+// Minimum gap between chassis and cone = 4.0 cm (+ 1.5 cm safety margin = 5.5 cm)
+// Required lateral shift = 7.0 + 6.5 + 4.0 + 1.5 = 19.0 cm
+const int SLOW_DISTANCE_CM   = 35;
+const int SLOW_RELEASE_CM    = 45;
+const int DETECT_TRIGGER_CM  = 10; // Trigger once chassis is 10 cm away from obstacle
+const int MIN_VALID_ECHO_CM  = 2;
 const int MAX_VALID_ECHO_CM  = 130;
 
-const float CHASSIS_RADIUS_CM   = 7.0f;  // Half of 14 cm chassis diameter
-const float CONE_HALF_WIDTH_CM  = 6.5f;  // Half of 13 cm cone width
-const float DESIRED_GAP_CM      = 7.5f;  // Edge-to-edge gap (7.0 + 6.5 + 7.5 = 21.0 cm shift)
-const float SIDE_PASS_CM        = 14.0f; // Straight side travel to clear 13 cm cone length
+const float CHASSIS_RADIUS_CM    = 7.0f;  // Half of 14 cm chassis diameter
+const float CONE_HALF_WIDTH_CM   = 6.5f;  // Half of 13 cm cone width
+const float MIN_OBSTACLE_GAP_CM  = 4.0f;  // At least 4 cm gap between chassis and cone
+const float SAFETY_MARGIN_CM     = 1.5f;  // Extra buffer to guarantee >= 4 cm gap
+const float SIDE_TRAVEL_CM       = 2.0f;  // Travel 2 cm on the side after straightening
 
-// Calibration multipliers for 45-deg turns on your floor
-const float DIFF_CM_PER_45_DEG  = 11.5f;
-const float OUT_ANGLE_SCALE     = 1.00f; // +45 deg right turn scale
-const float STRAIGHTEN_SCALE    = 1.00f; // -45 deg turn to straighten parallel
-const float RETURN_AIM_SCALE    = 1.00f; // -45 deg turn to aim back to original path
-const float FINAL_ALIGN_SCALE   = 1.00f; // +45 deg turn to straighten onto original path
-const float INNER_WHEEL_SCALE   = 0.15f; // Gentle inner wheel factor during turn
-const float LEG_LENGTH_SCALE    = 1.00f; // Multiplier for calculated 29.7 cm diagonal leg
-
-// Fine post-avoidance offset correction (fixes ~6-10 cm residual offset after return)
-// Positive PULL_LEFT_CM nudges slightly left if robot ends ~6-10 cm right of line;
-// negative nudges slightly right if it ends ~6-10 cm left of line.
-const float POST_AVOID_PULL_LEFT_CM = 0.0f; // e.g. 6.0f to pull ~6-8 cm left back onto line
-const float POST_AVOID_PULL_RATIO   = 0.14f;
+// Calibration multipliers for ~45-deg turns on your floor
+const float DIFF_CM_PER_45_DEG   = 11.5f;
+const float OUT_ANGLE_SCALE      = 1.00f; // +45 deg right turn scale
+const float STRAIGHTEN_SCALE     = 1.00f; // -45 deg turn to straighten parallel
+const float RETURN_AIM_SCALE     = 1.00f; // -45 deg turn to aim back to original path
+const float FINAL_ALIGN_SCALE    = 1.00f; // +45 deg turn to straighten onto original path
+const float INNER_WHEEL_SCALE    = 0.15f; // Gentle inner wheel factor during turn
+const float LEG_LENGTH_SCALE     = 1.00f; // Multiplier for calculated diagonal leg length
 
 int obstacleConfidence = 0;
 const int CONFIDENCE_TRIGGER = 2;
@@ -446,100 +443,48 @@ bool driveLegStraight(float legCm, unsigned long &activeDrivingTime, bool distan
 }
 
 // =====================================================
-// OPTIONAL POST-AVOIDANCE LATERAL RE-CENTER NUDGE
-// Smoothly pulls ~6-10 cm back onto the centerline if needed
-// =====================================================
-
-bool applyPostAvoidancePull(unsigned long &activeDrivingTime, bool distanceMode) {
-  float absPullCm = fabs(POST_AVOID_PULL_LEFT_CM);
-  if (absPullCm < 0.2f) return true;
-
-  bool pullLeft = (POST_AVOID_PULL_LEFT_CM > 0.0f);
-  resetEncoders();
-  unsigned long startTime   = millis();
-  unsigned long lastPullTime = millis();
-
-  int basePull = (int)constrain(LEG_SPEED * SPEED_SCALE_FACTOR, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
-  int delta    = (int)(basePull * POST_AVOID_PULL_RATIO);
-
-  while (true) {
-    if (millis() - startTime > 4000) {
-      smoothStopMotors();
-      Serial.println("ERROR: Post-avoidance pull timeout.");
-      courseFault = true;
-      return false;
-    }
-
-    unsigned long nowMs = millis();
-    if (!distanceMode) {
-      activeDrivingTime += (nowMs - lastPullTime);
-    }
-    lastPullTime = nowMs;
-
-    (void)getObstacleDistance();
-
-    long left, right;
-    getEncoderCounts(left, right);
-    float avgCm = ticksToCorrectedCm(left, right);
-
-    if (avgCm >= absPullCm) {
-      courseProgressCm += avgCm;
-      break;
-    }
-
-    if (pullLeft) {
-      // Slightly slower left, slightly faster right -> gentle pull left toward line
-      int lPwm = constrain(basePull - delta + LEFT_MOTOR_TRIM + LEFT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
-      int rPwm = constrain(basePull + delta + RIGHT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
-      setMotors(lPwm, rPwm, false, false);
-    } else {
-      // Gentle pull right toward line
-      int lPwm = constrain(basePull + delta + LEFT_MOTOR_TRIM + LEFT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
-      int rPwm = constrain(basePull - delta + RIGHT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
-      setMotors(lPwm, rPwm, false, false);
-    }
-  }
-
-  return true;
-}
-
-// =====================================================
-// VERIFIED 45-DEGREE AVOIDANCE & RETURN TO ORIGINAL PATH
+// EXACT GEOMETRIC AVOIDANCE & RETURN TO ORIGINAL PATH
+// 1. +45 deg right away from path
+// 2. Drive diagonal leg so sideways offset >= chassis radius (7 cm)
+//    + cone half-width (6.5 cm) + gap (>= 4 cm) + margin (1.5 cm)
+// 3. Turn -45 deg left to straighten parallel, travel 2 cm on side
+// 4. Turn -45 deg left toward original path, drive return leg
+// 5. Turn +45 deg right to straighten onto original path & continue
 // =====================================================
 
 bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, bool distanceMode) {
   Serial.println();
   Serial.print("OBSTACLE AT ");
   Serial.print(detectedDistCm);
-  Serial.println(" cm -> 45 DEG AVOID, 14 CM SIDE PASS & RETURN");
+  Serial.println(" cm -> 45 DEG AVOID, 2 CM SIDE & RETURN");
 
   setYellowLED();
 
-  float lateralShiftCm = CHASSIS_RADIUS_CM + CONE_HALF_WIDTH_CM + DESIRED_GAP_CM;
+  // Sideways offset needed from centerline to keep >= 4 cm gap between 14 cm chassis and cone:
+  float neededLateralCm = CHASSIS_RADIUS_CM + CONE_HALF_WIDTH_CM + MIN_OBSTACLE_GAP_CM + SAFETY_MARGIN_CM;
+
+  // At 45 degrees: lateral_shift = leg * sin(45 deg) => leg = lateral_shift / sin(45 deg)
   const float INV_SIN_45 = 1.4142135f;
-  float diagonalLegCm = lateralShiftCm * INV_SIN_45 * LEG_LENGTH_SCALE;
+  float diagonalLegCm = neededLateralCm * INV_SIN_45 * LEG_LENGTH_SCALE;
 
   unsigned long beforeTime = millis();
 
-  // 1. Turn 45 degrees right away from original path
+  // 1. Move 45 degrees right away from original path
   if (!turnAngle(45.0f, OUT_ANGLE_SCALE)) return false;
 
-  // 2. Travel diagonal leg to clear cone corner safely
+  // 2. Travel along 45-degree leg to achieve >= 4 cm clearance past cone
   if (!driveLegStraight(diagonalLegCm, activeDrivingTime, distanceMode)) return false;
 
-  // 3. Straighten out (-45 deg to 0 deg parallel) and travel past the 13 cm cone
+  // 3. Straighten out (-45 deg to 0 deg parallel) and travel 2 cm on the side
   if (!turnAngle(-45.0f, STRAIGHTEN_SCALE)) return false;
-  if (!driveLegStraight(SIDE_PASS_CM, activeDrivingTime, distanceMode)) return false;
+  if (!driveLegStraight(SIDE_TRAVEL_CM, activeDrivingTime, distanceMode)) return false;
 
-  // 4. Turn -45 deg toward original path and drive return leg back to centerline
+  // 4. Turn toward original path (-45 deg) and drive return leg back to path
   if (!turnAngle(-45.0f, RETURN_AIM_SCALE)) return false;
   if (!driveLegStraight(diagonalLegCm, activeDrivingTime, distanceMode)) return false;
 
-  // 5. Straighten out (+45 deg back to 0 deg along original path)
+  // 5. Straighten out (+45 deg back to 0 deg along original path) and continue
   if (!turnAngle(45.0f, FINAL_ALIGN_SCALE)) return false;
-
-  // 6. Optional gentle pull if a small ~6-10 cm offset remains after return
-  if (!applyPostAvoidancePull(activeDrivingTime, distanceMode)) return false;
 
   unsigned long afterTime = millis();
   if (!distanceMode) {
