@@ -1,348 +1,725 @@
-/*
-  PDE4446 - Mobile Robot Motion Control
-  Initial Arduino Uno scaffold
-
-  IMPORTANT:
-  - Verify the pin map and motor-driver interface against the physical chassis.
-  - Verify forward direction polarity with the wheels raised.
-  - Tune all speed, distance and avoidance parameters before floor testing.
-  - The sequence clock pauses while obstacle avoidance is active.
-*/
-
 #include <Arduino.h>
+#include <math.h>
 
-// ------------------------- Pin configuration -------------------------
+// =====================================================
+// PDE4446 MOTION CONTROL COURSEWORK
+// Straight-line PID + 14cm chassis / 4cm gap / 2cm side bypass
+// =====================================================
 
-const uint8_t LEFT_DIR_PIN  = 7;
-const uint8_t LEFT_PWM_PIN  = 5;
-const uint8_t RIGHT_DIR_PIN = 8;
-const uint8_t RIGHT_PWM_PIN = 6;
+// ---------------- MOTOR PINS ----------------
+const int LEFT_DIR  = 7;
+const int LEFT_PWM  = 5;
+const int RIGHT_DIR = 8;
+const int RIGHT_PWM = 6;
 
-const uint8_t LEFT_ENCODER_A_PIN  = 2;
-const uint8_t LEFT_ENCODER_B_PIN  = 4;
-const uint8_t RIGHT_ENCODER_A_PIN = 3;
-const uint8_t RIGHT_ENCODER_B_PIN = 12;
+// ---------------- ENCODER PINS ----------------
+const int LEFT_ENCODER  = 2;
+const int RIGHT_ENCODER = 3;
 
-const uint8_t TRIG_PIN = 9;
-const uint8_t ECHO_PIN = 10;
+// ---------------- ULTRASONIC SENSOR ----------------
+const int TRIG_PIN = 9;
+const int ECHO_PIN = 10;
 
-const uint8_t GREEN_LED_PIN  = 11;
-const uint8_t YELLOW_LED_PIN = A0;
-const uint8_t RED_LED_PIN    = A1;
+// ---------------- LED PINS ----------------
+const int RED_LED    = A2;
+const int GREEN_LED  = A0;
+const int YELLOW_LED = A1;
 
-// ------------------------- Tunable parameters -------------------------
+// ---------------- ENCODER & DISTANCE CALIBRATION ----------------
+const float LEFT_TICKS_PER_CM  = 15.30;
+const float RIGHT_TICKS_PER_CM = 15.69;
 
-const unsigned long DRIVE_INTERVAL_MS = 3000UL;
-const unsigned long STOP_INTERVAL_MS  = 1000UL;
-const unsigned long SPEED_SAMPLE_MS   = 100UL;
+// Tune total distance around 446.8 cm
+const float DISTANCE_CORRECTION_FACTOR = 1.00; // Multiply measured cm (e.g. 0.97 - 1.03)
+const float STOP_COAST_COMPENSATION_CM = 2.50; // Stop early by cm to offset coasting
 
-const int NORMAL_PWM = 130;
-const int SLOW_PWM   = 85;
-const float WHEEL_KP = 1.0f; // Starting value only; tune experimentally.
+// ---------------- COURSE SETTINGS ----------------
+const float COURSE_DISTANCE_CM = 446.8;
 
-const float OBSTACLE_THRESHOLD_CM = 25.0f;
-const unsigned long ECHO_TIMEOUT_US = 25000UL;
+const unsigned long DRIVE_TIME = 3000;
+const unsigned long STOP_TIME  = 1000;
 
-// Timed avoidance values are placeholders. Tune in a clear test area.
-const unsigned long SLOW_APPROACH_MS = 250UL;
-const unsigned long TURN_AWAY_MS     = 450UL;
-const unsigned long CLEAR_OBSTACLE_MS = 800UL;
-const unsigned long TURN_BACK_MS     = 450UL;
+const int NUMBER_OF_STOPS = 3;
 
-// Change these only after checking the physical motor wiring.
-const uint8_t LEFT_FORWARD_LEVEL  = HIGH;
-const uint8_t RIGHT_FORWARD_LEVEL = HIGH;
+// ---------------- MOTOR SPEEDS & TUNING ----------------
+const int BASE_SPEED  = 135; // High speed for bonus time with straightness
+const int SLOW_SPEED  = 75;  // Slow down when approaching cone
+const int LEG_SPEED   = 80;  // Controlled speed on angled & 2cm side legs
+const int PIVOT_SPEED = 72;  // Controlled speed for ~45-deg turns
 
-// ------------------------- State definitions -------------------------
+const int MIN_ACTIVE_PWM = 48;
+const int MAX_DRIVE_PWM  = 165;
 
-enum RobotMode {
-  MODE_DRIVING,
-  MODE_STOPPING,
-  MODE_AVOIDING,
-  MODE_FINISHED
-};
+// Extra linear / additive / multiplicative tuning knobs
+const float SPEED_SCALE_FACTOR = 1.00; // Scales target speed (e.g. 0.90 - 1.15)
+const int   LEFT_MOTOR_TRIM    = 7;    // Base left/right balance trim
+const int   LEFT_BIAS_OFFSET   = 0;    // Direct + / - PWM on left motor
+const int   RIGHT_BIAS_OFFSET  = 0;    // Direct + / - PWM on right motor
 
-enum AvoidStep {
-  AVOID_SLOW_APPROACH,
-  AVOID_TURN_AWAY,
-  AVOID_CLEAR,
-  AVOID_TURN_BACK
-};
+// ---------------- PID STRAIGHT-LINE CONTROL ----------------
+const float KP = 2.85;
+const float KI = 0.04;
+const float KD = 0.40;
 
-RobotMode currentMode = MODE_DRIVING;
-AvoidStep avoidStep = AVOID_SLOW_APPROACH;
+const float INTEGRAL_LIMIT       = 10.0;
+const float INTEGRAL_DECAY       = 0.97;
+const float MAX_CORRECTION_RATIO = 0.28;
 
-// ------------------------- Encoder variables -------------------------
+// ---------------- DECELERATION ----------------
+const unsigned long DECEL_TIME = 550;
+const int MIN_DECEL_SPEED = 55;
 
-volatile unsigned long leftEncoderPulses = 0;
-volatile unsigned long rightEncoderPulses = 0;
+// ---------------- EXACT CHASSIS & CONE MATH ----------------
+// Chassis diameter = 14.0 cm -> radius = 7.0 cm
+// Cone = 13.0 cm x 13.0 cm x 16.5 cm -> half-width = 6.5 cm
+// Trigger when chassis is 10 cm away from obstacle
+// Minimum gap between chassis and cone = 4.0 cm (+ 1.5 cm safety margin = 5.5 cm)
+// Required lateral shift = 7.0 + 6.5 + 4.0 + 1.5 = 19.0 cm
+const int SLOW_DISTANCE_CM   = 35;
+const int SLOW_RELEASE_CM    = 45;
+const int DETECT_TRIGGER_CM  = 10; // Trigger once chassis is 10 cm away from obstacle
+const int MIN_VALID_ECHO_CM  = 2;
+const int MAX_VALID_ECHO_CM  = 130;
 
-unsigned long previousLeftPulses = 0;
-unsigned long previousRightPulses = 0;
-unsigned long previousSpeedSample = 0;
+const float CHASSIS_RADIUS_CM    = 7.0f;  // Half of 14 cm chassis diameter
+const float CONE_HALF_WIDTH_CM   = 6.5f;  // Half of 13 cm cone width
+const float MIN_OBSTACLE_GAP_CM  = 4.0f;  // At least 4 cm gap between chassis and cone
+const float SAFETY_MARGIN_CM     = 1.5f;  // Extra buffer to guarantee >= 4 cm gap
+const float SIDE_TRAVEL_CM       = 2.0f;  // Travel 2 cm on the side after straightening
 
-// ------------------------- Sequence timing -------------------------
+// Calibration multipliers for ~45-deg turns on your floor
+const float DIFF_CM_PER_45_DEG   = 11.5f;
+const float OUT_ANGLE_SCALE      = 1.00f; // +45 deg right turn scale
+const float STRAIGHTEN_SCALE     = 1.00f; // -45 deg turn to straighten parallel
+const float RETURN_AIM_SCALE     = 1.00f; // -45 deg turn to aim back to original path
+const float FINAL_ALIGN_SCALE    = 1.00f; // +45 deg turn to straighten onto original path
+const float INNER_WHEEL_SCALE    = 0.15f; // Gentle inner wheel factor during turn
+const float LEG_LENGTH_SCALE     = 1.00f; // Multiplier for calculated diagonal leg length
 
-// Time accumulated only while the scheduled sequence is active.
-// Obstacle avoidance pauses this clock in this starter implementation.
-unsigned long sequenceElapsedMs = 0;
-unsigned long previousSequenceTick = 0;
+int obstacleConfidence = 0;
+const int CONFIDENCE_TRIGGER = 2;
+const int CONFIDENCE_MAX     = 6;
 
-unsigned long modeStartedAt = 0;
-unsigned long avoidStepStartedAt = 0;
+// ---------------- STOP RAMP ----------------
+const int STOP_RAMP_STEPS = 8;
+const int STOP_RAMP_DELAY = 4;
 
-// ------------------------- Interrupt service routines -------------------------
+// ---------------- ENCODER COUNTS ----------------
+volatile long leftTicks  = 0;
+volatile long rightTicks = 0;
+
+// ---------------- PID STATE ----------------
+float pidIntegral         = 0.0;
+float pidPrevError        = 0.0;
+unsigned long lastPidMicros = 0;
+
+// ---------------- COURSE PROGRESS ----------------
+float courseProgressCm = 0.0;
+
+// ---------------- MOTOR OUTPUT TRACKING ----------------
+int currentLeftPWM  = 0;
+int currentRightPWM = 0;
+
+// ---------------- OBSTACLE STATE ----------------
+bool slowMode = false;
+
+// ---------------- SAFETY STATE ----------------
+bool courseFault = false;
+
+// =====================================================
+// ENCODER INTERRUPTS
+// =====================================================
 
 void leftEncoderISR() {
-  leftEncoderPulses++;
+  leftTicks++;
 }
 
 void rightEncoderISR() {
-  rightEncoderPulses++;
+  rightTicks++;
 }
 
-// ------------------------- Motor and LED helpers -------------------------
+// =====================================================
+// LED CONTROL
+// =====================================================
 
-void setLeds(bool green, bool yellow, bool red) {
-  digitalWrite(GREEN_LED_PIN, green ? HIGH : LOW);
-  digitalWrite(YELLOW_LED_PIN, yellow ? HIGH : LOW);
-  digitalWrite(RED_LED_PIN, red ? HIGH : LOW);
+void allLEDsOff() {
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
 }
 
-void setMotorSpeeds(int leftPwm, int rightPwm) {
-  leftPwm = constrain(leftPwm, 0, 255);
-  rightPwm = constrain(rightPwm, 0, 255);
+void setGreenLED() {
+  allLEDsOff();
+  digitalWrite(GREEN_LED, HIGH);
+}
 
-  digitalWrite(LEFT_DIR_PIN, LEFT_FORWARD_LEVEL);
-  digitalWrite(RIGHT_DIR_PIN, RIGHT_FORWARD_LEVEL);
+void setYellowLED() {
+  allLEDsOff();
+  digitalWrite(YELLOW_LED, HIGH);
+}
 
-  analogWrite(LEFT_PWM_PIN, leftPwm);
-  analogWrite(RIGHT_PWM_PIN, rightPwm);
+void setRedLED() {
+  allLEDsOff();
+  digitalWrite(RED_LED, HIGH);
+}
+
+// =====================================================
+// MOTOR CONTROL
+// LOW = FORWARD, HIGH = REVERSE
+// =====================================================
+
+void setMotors(int leftSpeed, int rightSpeed,
+               bool leftReverse = false,
+               bool rightReverse = false) {
+
+  digitalWrite(LEFT_DIR, leftReverse ? HIGH : LOW);
+  digitalWrite(RIGHT_DIR, rightReverse ? HIGH : LOW);
+
+  currentLeftPWM  = constrain(leftSpeed, 0, 255);
+  currentRightPWM = constrain(rightSpeed, 0, 255);
+
+  analogWrite(LEFT_PWM, currentLeftPWM);
+  analogWrite(RIGHT_PWM, currentRightPWM);
 }
 
 void stopMotors() {
-  analogWrite(LEFT_PWM_PIN, 0);
-  analogWrite(RIGHT_PWM_PIN, 0);
+  analogWrite(LEFT_PWM, 0);
+  analogWrite(RIGHT_PWM, 0);
+  currentLeftPWM  = 0;
+  currentRightPWM = 0;
 }
 
-// Positive/negative turn directions may need to be swapped after a
-// raised-wheel direction test.
-void pivotLeft(int pwm) {
-  digitalWrite(LEFT_DIR_PIN, !LEFT_FORWARD_LEVEL);
-  digitalWrite(RIGHT_DIR_PIN, RIGHT_FORWARD_LEVEL);
-  analogWrite(LEFT_PWM_PIN, pwm);
-  analogWrite(RIGHT_PWM_PIN, pwm);
+void smoothStopMotors() {
+  int initialLeft  = currentLeftPWM;
+  int initialRight = currentRightPWM;
+
+  for (int i = 1; i <= STOP_RAMP_STEPS; i++) {
+    float factor = (float)(STOP_RAMP_STEPS - i) / STOP_RAMP_STEPS;
+    analogWrite(LEFT_PWM, (int)(initialLeft * factor));
+    analogWrite(RIGHT_PWM, (int)(initialRight * factor));
+    delay(STOP_RAMP_DELAY);
+  }
+
+  stopMotors();
 }
 
-void pivotRight(int pwm) {
-  digitalWrite(LEFT_DIR_PIN, LEFT_FORWARD_LEVEL);
-  digitalWrite(RIGHT_DIR_PIN, !RIGHT_FORWARD_LEVEL);
-  analogWrite(LEFT_PWM_PIN, pwm);
-  analogWrite(RIGHT_PWM_PIN, pwm);
+// =====================================================
+// ENCODER & DISTANCE HELPERS
+// =====================================================
+
+void resetEncoders() {
+  noInterrupts();
+  leftTicks  = 0;
+  rightTicks = 0;
+  interrupts();
 }
 
-// ------------------------- Sensor helpers -------------------------
+void resetPID() {
+  pidIntegral   = 0.0;
+  pidPrevError  = 0.0;
+  lastPidMicros = micros();
+}
 
-float readDistanceCm() {
+void getEncoderCounts(long &left, long &right) {
+  noInterrupts();
+  left  = leftTicks;
+  right = rightTicks;
+  interrupts();
+}
+
+float ticksToCorrectedCm(long left, long right) {
+  float leftCm  = left / LEFT_TICKS_PER_CM;
+  float rightCm = right / RIGHT_TICKS_PER_CM;
+  return ((leftCm + rightCm) / 2.0f) * DISTANCE_CORRECTION_FACTOR;
+}
+
+float getTargetStopDistance() {
+  float target = COURSE_DISTANCE_CM - STOP_COAST_COMPENSATION_CM;
+  return max(0.0f, target);
+}
+
+// =====================================================
+// ULTRASONIC SENSOR (CONTINUOUS POLLING)
+// =====================================================
+
+int getObstacleDistance() {
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
+
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  unsigned long duration = pulseIn(ECHO_PIN, HIGH, ECHO_TIMEOUT_US);
-
+  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 7000);
   if (duration == 0) {
-    return -1.0f; // No valid echo received.
+    return 999;
   }
 
-  return (duration * 0.0343f) / 2.0f;
-}
-
-// ------------------------- Encoder-based straight correction -------------------------
-
-void driveStraightWithEncoderCorrection() {
-  unsigned long now = millis();
-
-  if (now - previousSpeedSample < SPEED_SAMPLE_MS) {
-    return;
+  int distCm = (int)(duration * 0.0343f / 2.0f);
+  if (distCm < MIN_VALID_ECHO_CM || distCm > MAX_VALID_ECHO_CM) {
+    return 999;
   }
 
-  unsigned long leftNow;
-  unsigned long rightNow;
-
-  noInterrupts();
-  leftNow = leftEncoderPulses;
-  rightNow = rightEncoderPulses;
-  interrupts();
-
-  unsigned long leftDelta = leftNow - previousLeftPulses;
-  unsigned long rightDelta = rightNow - previousRightPulses;
-
-  previousLeftPulses = leftNow;
-  previousRightPulses = rightNow;
-  previousSpeedSample = now;
-
-  // If the left wheel produces more pulses, reduce its command.
-  // Confirm the correction direction on the actual robot.
-  float error = (float)leftDelta - (float)rightDelta;
-  int correction = (int)(WHEEL_KP * error);
-
-  int leftCommand = NORMAL_PWM - correction;
-  int rightCommand = NORMAL_PWM + correction;
-
-  setMotorSpeeds(leftCommand, rightCommand);
+  return distCm;
 }
 
-// ------------------------- Sequence helpers -------------------------
+bool shouldStartAvoidance(int distance, int &detectedDistCm) {
+  if (distance <= DETECT_TRIGGER_CM) {
+    obstacleConfidence = min(obstacleConfidence + 2, CONFIDENCE_MAX);
+    detectedDistCm = distance;
+  } else {
+    obstacleConfidence = max(obstacleConfidence - 1, 0);
+  }
 
-void beginObstacleAvoidance() {
-  currentMode = MODE_AVOIDING;
-  avoidStep = AVOID_SLOW_APPROACH;
-  avoidStepStartedAt = millis();
-  stopMotors();
-  setLeds(false, false, true);
+  if (obstacleConfidence >= CONFIDENCE_TRIGGER) {
+    obstacleConfidence = 0;
+    return true;
+  }
+  return false;
 }
 
-void updateObstacleAvoidance() {
-  unsigned long now = millis();
-  unsigned long stepTime = now - avoidStepStartedAt;
-
-  switch (avoidStep) {
-    case AVOID_SLOW_APPROACH:
-      // Reduce speed before turning.
-      setMotorSpeeds(SLOW_PWM, SLOW_PWM);
-      if (stepTime >= SLOW_APPROACH_MS) {
-        avoidStep = AVOID_TURN_AWAY;
-        avoidStepStartedAt = now;
-      }
-      break;
-
-    case AVOID_TURN_AWAY:
-      pivotLeft(SLOW_PWM);
-      if (stepTime >= TURN_AWAY_MS) {
-        avoidStep = AVOID_CLEAR;
-        avoidStepStartedAt = now;
-      }
-      break;
-
-    case AVOID_CLEAR:
-      setMotorSpeeds(SLOW_PWM, SLOW_PWM);
-      if (stepTime >= CLEAR_OBSTACLE_MS) {
-        avoidStep = AVOID_TURN_BACK;
-        avoidStepStartedAt = now;
-      }
-      break;
-
-    case AVOID_TURN_BACK:
-      pivotRight(SLOW_PWM);
-      if (stepTime >= TURN_BACK_MS) {
-        stopMotors();
-        currentMode = MODE_DRIVING;
-        previousSequenceTick = millis();
-        previousSpeedSample = millis();
-        // Refresh encoder baselines to avoid a large correction on resume.
-        noInterrupts();
-        previousLeftPulses = leftEncoderPulses;
-        previousRightPulses = rightEncoderPulses;
-        interrupts();
-      }
-      break;
+void updateSlowMode(int distance) {
+  if (!slowMode && distance <= SLOW_DISTANCE_CM) {
+    slowMode = true;
+  } else if (slowMode && distance >= SLOW_RELEASE_CM) {
+    slowMode = false;
   }
 }
 
-void updateScheduledSequence() {
-  unsigned long now = millis();
+// =====================================================
+// PID STRAIGHT-LINE MOTOR BALANCING
+// =====================================================
 
-  // Do not advance the scheduled 12-second sequence during avoidance.
-  if (currentMode != MODE_AVOIDING && currentMode != MODE_FINISHED) {
-    sequenceElapsedMs += now - previousSequenceTick;
+void calculateStraightSpeedsPID(
+  float leftDistance,
+  float rightDistance,
+  int rawTargetSpeed,
+  int &leftSpeed,
+  int &rightSpeed
+) {
+  unsigned long now = micros();
+  float dt = (now - lastPidMicros) / 1000000.0f;
+  if (dt <= 0.0f || dt > 0.1f) {
+    dt = 0.005f;
   }
-  previousSequenceTick = now;
+  lastPidMicros = now;
 
-  const unsigned long totalDuration =
-      3UL * DRIVE_INTERVAL_MS + 3UL * STOP_INTERVAL_MS;
+  // Positive error => left wheel ahead of right wheel
+  float error = leftDistance - rightDistance;
 
-  if (sequenceElapsedMs >= totalDuration) {
-    currentMode = MODE_FINISHED;
-    stopMotors();
-    setLeds(false, false, false);
-    return;
-  }
+  pidIntegral = (pidIntegral * INTEGRAL_DECAY) + (error * dt);
+  pidIntegral = constrain(pidIntegral, -INTEGRAL_LIMIT, INTEGRAL_LIMIT);
 
-  const unsigned long cycleLength = DRIVE_INTERVAL_MS + STOP_INTERVAL_MS;
-  unsigned int cycle = sequenceElapsedMs / cycleLength;
-  unsigned long positionInCycle = sequenceElapsedMs % cycleLength;
+  float derivative = (error - pidPrevError) / dt;
+  pidPrevError = error;
 
-  if (cycle >= 3) {
-    currentMode = MODE_FINISHED;
-    stopMotors();
-    setLeds(false, false, false);
-    return;
-  }
+  float scaledSpeed = rawTargetSpeed * SPEED_SCALE_FACTOR;
+  float pidOutput   = (KP * error) + (KI * pidIntegral) + (KD * derivative);
 
-  if (positionInCycle < DRIVE_INTERVAL_MS) {
-    currentMode = MODE_DRIVING;
-    setLeds(true, false, false);
+  float maxCorrection = scaledSpeed * MAX_CORRECTION_RATIO;
+  float correction    = constrain(pidOutput, -maxCorrection, maxCorrection);
 
-    float distance = readDistanceCm();
+  float rawLeft  = scaledSpeed - correction + LEFT_MOTOR_TRIM + LEFT_BIAS_OFFSET;
+  float rawRight = scaledSpeed + correction + RIGHT_BIAS_OFFSET;
 
-    // A valid close reading triggers avoidance. Invalid readings are ignored.
-    if (distance > 0.0f && distance <= OBSTACLE_THRESHOLD_CM) {
-      beginObstacleAvoidance();
-      return;
+  if (rawLeft > 0.0f)  rawLeft  = constrain(rawLeft,  (float)MIN_ACTIVE_PWM, (float)MAX_DRIVE_PWM);
+  if (rawRight > 0.0f) rawRight = constrain(rawRight, (float)MIN_ACTIVE_PWM, (float)MAX_DRIVE_PWM);
+
+  leftSpeed  = (int)constrain(rawLeft,  0.0f, 255.0f);
+  rightSpeed = (int)constrain(rawRight, 0.0f, 255.0f);
+}
+
+// =====================================================
+// ANGLE TURN HELPER
+// positive degrees = turn right (clockwise)
+// negative degrees = turn left (counter-clockwise)
+// =====================================================
+
+bool turnAngle(float degrees, float scale = 1.0f) {
+  if (fabs(degrees) < 0.5f) return true;
+
+  bool turnRight = (degrees > 0.0f);
+  float targetDiffCm = (fabs(degrees) / 45.0f) * DIFF_CM_PER_45_DEG * scale;
+
+  resetEncoders();
+  unsigned long startTime = millis();
+
+  int outerPwm = (int)constrain(PIVOT_SPEED * SPEED_SCALE_FACTOR, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
+  int innerPwm = (int)constrain(outerPwm * INNER_WHEEL_SCALE, 0, MAX_DRIVE_PWM);
+
+  while (true) {
+    if (millis() - startTime > 5000) {
+      smoothStopMotors();
+      Serial.println("ERROR: Angle turn timeout.");
+      courseFault = true;
+      return false;
     }
 
-    driveStraightWithEncoderCorrection();
-  } else {
-    currentMode = MODE_STOPPING;
-    stopMotors();
-    setLeds(false, true, false);
+    // Keep ultrasonic sensor polled continuously
+    (void)getObstacleDistance();
+
+    long left, right;
+    getEncoderCounts(left, right);
+
+    float leftCm  = (left / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+    float rightCm = (right / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+
+    if (turnRight) {
+      int lPwm = constrain(outerPwm + LEFT_MOTOR_TRIM + LEFT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
+      int rPwm = constrain(innerPwm + RIGHT_BIAS_OFFSET, 0, MAX_DRIVE_PWM);
+      setMotors(lPwm, rPwm, false, false);
+
+      if ((leftCm - rightCm) >= targetDiffCm) {
+        break;
+      }
+    } else {
+      int lPwm = constrain(innerPwm + LEFT_BIAS_OFFSET, 0, MAX_DRIVE_PWM);
+      int rPwm = constrain(outerPwm + RIGHT_BIAS_OFFSET, MIN_ACTIVE_PWM, MAX_DRIVE_PWM);
+      setMotors(lPwm, rPwm, false, false);
+
+      if ((rightCm - leftCm) >= targetDiffCm) {
+        break;
+      }
+    }
   }
+
+  long lEnd, rEnd;
+  getEncoderCounts(lEnd, rEnd);
+  float turnProgress = ticksToCorrectedCm(lEnd, rEnd);
+  if (turnProgress > 0.0f) {
+    courseProgressCm += turnProgress;
+  }
+
+  return true;
 }
 
-// ------------------------- Arduino setup and main loop -------------------------
+// =====================================================
+// STRAIGHT LEG HELPER (WITH CONTINUOUS ULTRASONIC CHECK)
+// =====================================================
+
+bool driveLegStraight(float legCm, unsigned long &activeDrivingTime, bool distanceMode) {
+  resetEncoders();
+  resetPID();
+
+  unsigned long startTime   = millis();
+  unsigned long lastLegTime = millis();
+  float targetLegCm = max(1.0f, legCm);
+
+  while (true) {
+    if (millis() - startTime > 6000) {
+      smoothStopMotors();
+      Serial.println("ERROR: Leg drive timeout.");
+      courseFault = true;
+      return false;
+    }
+
+    unsigned long nowMs = millis();
+    if (!distanceMode) {
+      activeDrivingTime += (nowMs - lastLegTime);
+    }
+    lastLegTime = nowMs;
+
+    // Continuous ultrasonic monitoring during manoeuvre
+    (void)getObstacleDistance();
+
+    long left, right;
+    getEncoderCounts(left, right);
+
+    float avgCm = ticksToCorrectedCm(left, right);
+    if (avgCm >= targetLegCm) {
+      courseProgressCm += avgCm;
+      break;
+    }
+
+    float leftCm  = (left / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+    float rightCm = (right / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+
+    int lPwm, rPwm;
+    calculateStraightSpeedsPID(leftCm, rightCm, LEG_SPEED, lPwm, rPwm);
+    setMotors(lPwm, rPwm, false, false);
+  }
+
+  return true;
+}
+
+// =====================================================
+// EXACT GEOMETRIC AVOIDANCE & RETURN TO ORIGINAL PATH
+// 1. +45 deg right away from path
+// 2. Drive diagonal leg so sideways offset >= chassis radius (7 cm)
+//    + cone half-width (6.5 cm) + gap (>= 4 cm) + margin (1.5 cm)
+// 3. Turn -45 deg left to straighten parallel, travel 2 cm on side
+// 4. Turn -45 deg left toward original path, drive return leg
+// 5. Turn +45 deg right to straighten onto original path & continue
+// =====================================================
+
+bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, bool distanceMode) {
+  Serial.println();
+  Serial.print("OBSTACLE AT ");
+  Serial.print(detectedDistCm);
+  Serial.println(" cm -> 45 DEG AVOID, 2 CM SIDE & RETURN");
+
+  setYellowLED();
+
+  // Sideways offset needed from centerline to keep >= 4 cm gap between 14 cm chassis and cone:
+  float neededLateralCm = CHASSIS_RADIUS_CM + CONE_HALF_WIDTH_CM + MIN_OBSTACLE_GAP_CM + SAFETY_MARGIN_CM;
+
+  // At 45 degrees: lateral_shift = leg * sin(45 deg) => leg = lateral_shift / sin(45 deg)
+  const float INV_SIN_45 = 1.4142135f;
+  float diagonalLegCm = neededLateralCm * INV_SIN_45 * LEG_LENGTH_SCALE;
+
+  unsigned long beforeTime = millis();
+
+  // 1. Move 45 degrees right away from original path
+  if (!turnAngle(45.0f, OUT_ANGLE_SCALE)) return false;
+
+  // 2. Travel along 45-degree leg to achieve >= 4 cm clearance past cone
+  if (!driveLegStraight(diagonalLegCm, activeDrivingTime, distanceMode)) return false;
+
+  // 3. Straighten out (-45 deg to 0 deg parallel) and travel 2 cm on the side
+  if (!turnAngle(-45.0f, STRAIGHTEN_SCALE)) return false;
+  if (!driveLegStraight(SIDE_TRAVEL_CM, activeDrivingTime, distanceMode)) return false;
+
+  // 4. Turn toward original path (-45 deg) and drive return leg back to path
+  if (!turnAngle(-45.0f, RETURN_AIM_SCALE)) return false;
+  if (!driveLegStraight(diagonalLegCm, activeDrivingTime, distanceMode)) return false;
+
+  // 5. Straighten out (+45 deg back to 0 deg along original path) and continue
+  if (!turnAngle(45.0f, FINAL_ALIGN_SCALE)) return false;
+
+  unsigned long afterTime = millis();
+  if (!distanceMode) {
+    activeDrivingTime += (afterTime - beforeTime) / 10;
+  }
+
+  resetEncoders();
+  resetPID();
+  obstacleConfidence = 0;
+  slowMode           = false;
+
+  Serial.println("STRAIGHTENED ON ORIGINAL PATH -> CONTINUING");
+  return true;
+}
+
+// =====================================================
+// COURSE PROGRESS UPDATE
+// =====================================================
+
+void updateCourseProgress(long &previousLeft, long &previousRight) {
+  long left, right;
+  getEncoderCounts(left, right);
+
+  long deltaLeft  = left - previousLeft;
+  long deltaRight = right - previousRight;
+
+  float deltaCm = ticksToCorrectedCm(deltaLeft, deltaRight);
+
+  if (deltaCm > 0.0f) {
+    courseProgressCm += deltaCm;
+  }
+
+  previousLeft  = left;
+  previousRight = right;
+}
+
+// =====================================================
+// COURSE DRIVING
+// distanceMode false = scheduled 3-second interval
+// distanceMode true  = drive until COURSE_DISTANCE_CM
+// =====================================================
+
+void driveCourse(int segmentNumber, bool distanceMode) {
+  Serial.println();
+  Serial.print("DRIVING SEGMENT ");
+  Serial.println(segmentNumber);
+
+  resetEncoders();
+  resetPID();
+
+  long previousLeft  = 0;
+  long previousRight = 0;
+
+  unsigned long activeDrivingTime = 0;
+  unsigned long previousTime      = millis();
+
+  float stopTargetCm = getTargetStopDistance();
+
+  setGreenLED();
+
+  while (true) {
+    if (courseFault) return;
+
+    if (distanceMode && courseProgressCm >= stopTargetCm) {
+      break;
+    }
+
+    if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
+      break;
+    }
+
+    int obstacleDist = getObstacleDistance();
+    updateSlowMode(obstacleDist);
+
+    int detectedDistCm = obstacleDist;
+    if (shouldStartAvoidance(obstacleDist, detectedDistCm)) {
+      updateCourseProgress(previousLeft, previousRight);
+
+      unsigned long nowBeforeAvoid = millis();
+      if (!distanceMode) {
+        activeDrivingTime += (nowBeforeAvoid - previousTime);
+      }
+
+      if (!avoidAndReturnToPath(detectedDistCm, activeDrivingTime, distanceMode)) {
+        courseFault = true;
+        return;
+      }
+
+      if (distanceMode && courseProgressCm >= stopTargetCm) {
+        break;
+      }
+
+      resetEncoders();
+      previousLeft  = 0;
+      previousRight = 0;
+      previousTime  = millis();
+
+      if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
+        break;
+      }
+      continue;
+    }
+
+    unsigned long currentTime = millis();
+    unsigned long elapsed     = currentTime - previousTime;
+    previousTime = currentTime;
+
+    if (!distanceMode) {
+      activeDrivingTime += elapsed;
+    }
+
+    updateCourseProgress(previousLeft, previousRight);
+
+    if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
+      break;
+    }
+
+    if (distanceMode && courseProgressCm >= stopTargetCm) {
+      break;
+    }
+
+    int targetSpeed = BASE_SPEED;
+    if (slowMode) {
+      targetSpeed = SLOW_SPEED;
+      setYellowLED();
+    } else {
+      setGreenLED();
+    }
+
+    if (!distanceMode && activeDrivingTime <= DRIVE_TIME) {
+      unsigned long remainingTime = DRIVE_TIME - activeDrivingTime;
+      if (remainingTime <= DECEL_TIME) {
+        int decelSpeed = (int)((BASE_SPEED * remainingTime) / DECEL_TIME);
+        decelSpeed = max(MIN_DECEL_SPEED, decelSpeed);
+        targetSpeed = min(targetSpeed, decelSpeed);
+        setYellowLED();
+      }
+    }
+
+    long left, right;
+    getEncoderCounts(left, right);
+
+    float leftCm  = (left / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+    float rightCm = (right / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
+
+    int leftSpeed, rightSpeed;
+    calculateStraightSpeedsPID(leftCm, rightCm, targetSpeed, leftSpeed, rightSpeed);
+
+    setMotors(leftSpeed, rightSpeed);
+  }
+
+  smoothStopMotors();
+
+  Serial.print("Segment ");
+  Serial.print(segmentNumber);
+  Serial.print(" done. Progress: ");
+  Serial.print(courseProgressCm);
+  Serial.println(" cm");
+}
+
+// =====================================================
+// SCHEDULED STOP
+// =====================================================
+
+void scheduledStop(int stopNumber) {
+  Serial.println();
+  Serial.print("SCHEDULED STOP ");
+  Serial.println(stopNumber);
+
+  setRedLED();
+  stopMotors();
+  delay(STOP_TIME);
+}
+
+// =====================================================
+// SETUP
+// =====================================================
 
 void setup() {
-  pinMode(LEFT_DIR_PIN, OUTPUT);
-  pinMode(LEFT_PWM_PIN, OUTPUT);
-  pinMode(RIGHT_DIR_PIN, OUTPUT);
-  pinMode(RIGHT_PWM_PIN, OUTPUT);
+  Serial.begin(9600);
 
-  pinMode(LEFT_ENCODER_A_PIN, INPUT_PULLUP);
-  pinMode(LEFT_ENCODER_B_PIN, INPUT_PULLUP);
-  pinMode(RIGHT_ENCODER_A_PIN, INPUT_PULLUP);
-  pinMode(RIGHT_ENCODER_B_PIN, INPUT_PULLUP);
+  pinMode(LEFT_DIR, OUTPUT);
+  pinMode(LEFT_PWM, OUTPUT);
+  pinMode(RIGHT_DIR, OUTPUT);
+  pinMode(RIGHT_PWM, OUTPUT);
+
+  pinMode(LEFT_ENCODER, INPUT_PULLUP);
+  pinMode(RIGHT_ENCODER, INPUT_PULLUP);
 
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
 
-  pinMode(GREEN_LED_PIN, OUTPUT);
-  pinMode(YELLOW_LED_PIN, OUTPUT);
-  pinMode(RED_LED_PIN, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
 
-  attachInterrupt(digitalPinToInterrupt(LEFT_ENCODER_A_PIN),
-                  leftEncoderISR, RISING);
-  attachInterrupt(digitalPinToInterrupt(RIGHT_ENCODER_A_PIN),
-                  rightEncoderISR, RISING);
+  attachInterrupt(digitalPinToInterrupt(LEFT_ENCODER),  leftEncoderISR,  RISING);
+  attachInterrupt(digitalPinToInterrupt(RIGHT_ENCODER), rightEncoderISR, RISING);
 
   stopMotors();
-  setLeds(false, false, false);
+  allLEDsOff();
 
-  previousSequenceTick = millis();
-  previousSpeedSample = millis();
+  Serial.println("PDE4446 CONTROLLER READY");
+  setRedLED();
+  delay(5000);
+  allLEDsOff();
 }
 
+// =====================================================
+// MAIN COURSE
+// =====================================================
+
 void loop() {
-  if (currentMode == MODE_FINISHED) {
+  for (int segment = 1; segment <= NUMBER_OF_STOPS; segment++) {
+    driveCourse(segment, false);
+    if (courseFault) break;
+    scheduledStop(segment);
+  }
+
+  if (!courseFault) {
+    Serial.println("CONTINUING TO FINAL COURSE DISTANCE");
+    driveCourse(4, true);
+  }
+
+  smoothStopMotors();
+  setRedLED();
+
+  Serial.print("FINAL PROGRESS: ");
+  Serial.print(courseProgressCm);
+  Serial.print(" / ");
+  Serial.println(COURSE_DISTANCE_CM);
+
+  while (true) {
     stopMotors();
-    return;
+    setRedLED();
+    delay(50);
   }
-
-  if (currentMode == MODE_AVOIDING) {
-    updateObstacleAvoidance();
-    return;
-  }
-
-  updateScheduledSequence();
 }
