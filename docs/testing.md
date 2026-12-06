@@ -73,7 +73,6 @@ This section records the physical testing and evaluation of the differential-dri
 
 ### Evidence files
 
-Store photographs and videos of the physical tests in `assets/images/`.
 
 | Evidence | What it should demonstrate |
 |---|---|
@@ -84,5 +83,3 @@ Store photographs and videos of the physical tests in `assets/images/`.
 | `obstacle_avoidance.jpg` | Robot performing the avoidance manoeuvre |
 | `scheduled_stop.jpg` | Robot during a scheduled stop |
 | `final_test.jpg` | Robot during the final integrated test |
-
-Replace the suggested filenames with the actual filenames used in the repository.
