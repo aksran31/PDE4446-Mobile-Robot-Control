@@ -1,0 +1,10 @@
+* [33mbc4c9d9[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m Revise Arduino Uno wiring documentation
+* [33mc13cd59[m Revise evidence file storage instructions
+* [33m9f00ba0[m Revise testing log for clarity and structure
+* [33m03f43eb[m Revise system design documentation for PDE4446
+* [33m4af2fd6[m Updated README.md
+* [33m9995179[m Tested for a 10 by 10 by 12 cm obstacle
+* [33m1e8a8da[m Add Stage8_Test.ino for motion control implementation
+* [33ma9064dd[m Refine PID parameters and update avoidance logic
+* [33mc1f19f5[m Mobile robot control code with enhanced PID tuning, obstacle avoidance, and encoder calibration
+* [33md3fef96[m Additional Tests

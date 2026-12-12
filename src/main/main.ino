@@ -3,11 +3,7 @@
 
 // =====================================================
 // PDE4446 MOTION CONTROL COURSEWORK
-<<<<<<< HEAD
 // Straight-line PID + 14cm chassis / 4cm gap / 2cm side bypass
-=======
-// Straight-line PID + verified avoidance + 6-10cm drift trim
->>>>>>> c1f19f53ddfd8cf8caa3775ae6645451a302f9d9
 // =====================================================
 
 // ---------------- MOTOR PINS ----------------
