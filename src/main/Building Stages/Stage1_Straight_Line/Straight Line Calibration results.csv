@@ -14,4 +14,19 @@ change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
 ---------- CALIBRATION HISTORY (CSV) ----------
 change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
 (none yet)
-
+(none yet)
+STEP 1 - STRAIGHT LINE CALIBRATIONsideways cm, + right> [distance driven]   d <real cm>
+# Starts by itself in 5 s - type anything to cancel
+# a�STEP 1 - STRAIGHT LINE CALIBRATION + RUN LOG
+---- CALIBRATION ----
+LEFT_TICKS_PER_CM  = 15.5433
+RIGHT_TICKS_PER_CM = 15.6900
+DISTANCE_CORRECTION= 1.0000
+KP = 2.850   KI = 2.000
+---- LAST RUN ----
+target 400.0 cm | left 99.1 cm | right 96.7 cm | max L-R error 2.47 cm
+Measure, then type:  y <sideways cm, + right> [distance driven]   d <real cm>
+# Starts by itself in 5 s - type anything to cancel
+# RUN 400 cm  (hand/foot in front of the sensor stops it)
+# END: stopped: steering fault (L-R > 6 cm)
+# time 0.98 s, counted distance 10.1 cm. 
