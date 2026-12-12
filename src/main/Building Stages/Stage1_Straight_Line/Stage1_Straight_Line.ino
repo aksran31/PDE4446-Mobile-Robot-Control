@@ -16,7 +16,7 @@
  *   to EEPROM while driving. Even if you lift the robot or switch it off
  *   mid-run, everything up to that moment is kept. After a run: plug in
  *   USB, open the Serial Monitor and type  dump  -> CSV you can paste
- *   into Excel. Up to 15.8 s of driving is logged.
+ *   into Excel. Up to 16 s of driving is logged (every 0.12 s).
  *   While a log has not been dumped yet, the robot will NOT auto-start
  *   (red LED blinks), so plugging in USB cannot overwrite it.
  *
@@ -44,12 +44,17 @@
  *      The correction is calculated and saved in EEPROM.
  *   4. Run again. Repeat until |y| < 2 cm.  Then type "show".
  *
+ *  CALIBRATION EVIDENCE: every y / d / kp / ki change is stored on the
+ *  robot (last 9). "history" prints them as CSV (also printed by "dump") -
+ *  paste into docs/calibration_log.csv in the repo.
+ *
  *  COMMANDS
- *   dump         print the last run log (CSV) and unlock auto-start
+ *   dump         print the last run log (CSV) + history, unlock auto-start
+ *   history      print the calibration history (CSV)
  *   show         calibration + last run summary
  *   len <cm>     test length (default 400)
  *   speed <pwm>  base PWM (default 135)
- *   kp <v> / ki <v>   heading gains (defaults = your original 2.85 / 0.04)
+ *   kp <v> / ki <v>   heading gains, SAVED (defaults = your original 2.85 / 0.04)
  *   test         encoder / wheel self-test (wheels OFF the ground!)
  *   ticks        toggle live encoder counts (push the robot by hand)
  *   reset        restore default calibration
@@ -77,8 +82,8 @@ const uint8_t TRIG_PIN = 9, ECHO_PIN = 10;
 const uint8_t RED_LED = A2, GREEN_LED = A0, YELLOW_LED = A1;
 
 // ---------------- DEFAULT CALIBRATION ----------------
-const float DEF_LEFT_TPC   = 15.59f;   // was 15.30: drove 42 cm left after 250 cm
-                                       // -> ratio error 1.9%, so left raised 1.9%
+const float DEF_LEFT_TPC   = 15.5433f; // calibration history: 15.30 (42 cm left @250)
+                                       // -> 15.59 (17 cm right @400) -> 15.5433
 const float DEF_RIGHT_TPC  = 15.69f;
 const float DEF_DIST_CORR  = 1.00f;
 const float TRACK_CM       = 14.1f;    // wheel centre to wheel centre (measure yours)
@@ -95,7 +100,8 @@ float       testLenCm      = 400.0f;
 
 // ---------------- HEADING PID (same as your original code) ----------------
 // error = left cm - right cm  (that is heading x track width)
-float KP = 2.85f, KI = 0.04f, KD = 0.40f;   // try others live: kp <v>  ki <v>
+const float DEF_KP = 2.85f, DEF_KI = 0.04f;  // your original gains
+float KP = DEF_KP, KI = DEF_KI, KD = 0.40f; // change with kp <v> / ki <v> (SAVED)
 const float MAX_CORR_RATIO = 0.28f;    // of the current speed, as in the original
 const float I_LIMIT        = 10.0f;
 const float I_DECAY        = 0.97f;
@@ -106,24 +112,43 @@ const float STEER_FAULT_CM        = 6.0f;   // L-R difference that aborts the ru
 const float STOP_NEAR_CM          = 20.0f;  // something this close ahead -> stop
 
 // ---------------- EEPROM: CALIBRATION (bytes 0..63) ----------------
-const uint16_t MAGIC = 0x5132;         // changed -> new defaults load on upload
+const uint16_t MAGIC = 0x5133;         // changed -> new defaults load on upload
 struct Cal {
   uint16_t magic;
   float leftTpc, rightTpc, distCorr;
   float lastLen, lastLeftCm, lastRightCm, lastMaxErr;
   uint8_t lastValid;                   // 1 = completed, 2 = steering fault
+  float kp, ki;                        // heading gains (saved)
 };
 Cal cal;
 
-// ---------------- EEPROM: RUN LOG (bytes 64..1023) ----------------
+// ---------------- EEPROM: CALIBRATION HISTORY (bytes 64..211) ----------------
+// Every "y" / "d" / "kp" / "ki" change is recorded -> "history" prints it as CSV
+// header: [0-1] magic [2] count ; 9 entries x 16 bytes
+const uint16_t HIST_MAGIC = 0xCA1B;
+const int      HIST_HDR   = 64;
+const int      HIST_DATA  = 68;
+const uint8_t  HIST_MAX   = 9;
+struct HistEntry {     // exactly 16 bytes, no padding
+  float    before, after;
+  int16_t  meas_mm;    // measured sideways offset (y) or real distance (d), mm
+  uint16_t len_cm;     // run length the measurement refers to
+  int16_t  maxErr_mm;  // max counted L-R difference in that run, mm
+  uint8_t  n;          // change number (1, 2, 3 ...)
+  uint8_t  type;       // 'y', 'd', 'p' (kp), 'i' (ki)
+};
+void printHistory();
+void histAdd(char type, float before, float after, float meas_cm, float len_cm);
+
+// ---------------- EEPROM: RUN LOG (bytes 212..1023) ----------------
 // header: [0-1] magic  [2-3] sample count  [4-5] period ms  [6] end reason
 //         [7] 1 = not dumped yet
 // sample: left ticks (2) right ticks (2) left PWM (1) right PWM (1)
 const uint16_t LOG_MAGIC     = 0x10A7;
-const int      LOG_HDR       = 64;
-const int      LOG_DATA      = 72;
-const uint16_t LOG_PERIOD_MS = 100;
-const uint16_t LOG_MAX       = (1024 - LOG_DATA) / 6;   // 158 samples = 15.8 s
+const int      LOG_HDR       = 212;
+const int      LOG_DATA      = 220;
+const uint16_t LOG_PERIOD_MS = 120;
+const uint16_t LOG_MAX       = (1024 - LOG_DATA) / 6;   // 134 samples = 16 s
 enum : uint8_t { R_RUNNING, R_FINISHED, R_STEER_FAULT, R_OBSTACLE, R_ABORT };
 
 // Background EEPROM writer: one byte per pass when the EEPROM is ready,
@@ -285,8 +310,60 @@ void dumpLog() {
   Serial.print(F("Distance  left ")); Serial.print(leftCm(lastL), 1);
   Serial.print(F(" cm  right ")); Serial.print(rightCm(lastR), 1); Serial.println(F(" cm"));
   Serial.println(F("============================="));
+  printHistory();
   EEPROM.write(LOG_HDR + 7, 0);               // dumped -> auto-start allowed again
   logPending = false;
+}
+
+// ----------------------------- calibration history -----------------------------
+void histAdd(char type, float before, float after, float meas_cm, float len_cm) {
+  uint8_t cnt = 0, lastN = 0;
+  if (read16(HIST_HDR) == HIST_MAGIC) cnt = EEPROM.read(HIST_HDR + 2);
+  else { EEPROM.put(HIST_HDR, HIST_MAGIC); }
+  if (cnt > HIST_MAX) cnt = 0;
+  if (cnt > 0) { HistEntry last; EEPROM.get(HIST_DATA + (cnt - 1) * 16, last); lastN = last.n; }
+  if (cnt == HIST_MAX) {                        // full: drop the oldest
+    for (uint8_t i = 1; i < HIST_MAX; i++) {
+      HistEntry e; EEPROM.get(HIST_DATA + i * 16, e); EEPROM.put(HIST_DATA + (i - 1) * 16, e);
+    }
+    cnt--;
+  }
+  HistEntry e;
+  e.n = lastN + 1;
+  e.type = type;
+  e.before = before;
+  e.after = after;
+  e.meas_mm = (int16_t)(meas_cm * 10.0f);
+  e.len_cm = (uint16_t)len_cm;
+  e.maxErr_mm = (int16_t)(cal.lastMaxErr * 10.0f);
+  EEPROM.put(HIST_DATA + cnt * 16, e);
+  EEPROM.write(HIST_HDR + 2, cnt + 1);
+}
+
+void printHistory() {
+  Serial.println(F("---------- CALIBRATION HISTORY (CSV) ----------"));
+  Serial.println(F("change,parameter,before,after,measured,run_length_cm,max_LminusR_cm"));
+  if (read16(HIST_HDR) != HIST_MAGIC) { Serial.println(F("(none yet)")); return; }
+  uint8_t cnt = EEPROM.read(HIST_HDR + 2);
+  if (cnt > HIST_MAX) cnt = HIST_MAX;
+  for (uint8_t i = 0; i < cnt; i++) {
+    HistEntry e; EEPROM.get(HIST_DATA + i * 16, e);
+    Serial.print(e.n); Serial.print(',');
+    switch (e.type) {
+      case 'y': Serial.print(F("LEFT_TICKS_PER_CM (y = sideways cm)")); break;
+      case 'd': Serial.print(F("DISTANCE_CORRECTION (d = real cm)")); break;
+      case 'p': Serial.print(F("KP")); break;
+      default:  Serial.print(F("KI")); break;
+    }
+    Serial.print(','); Serial.print(e.before, 4);
+    Serial.print(','); Serial.print(e.after, 4);
+    Serial.print(',');
+    if (e.type == 'y' || e.type == 'd') Serial.print(e.meas_mm / 10.0f, 1);
+    Serial.print(',');
+    if (e.type == 'y' || e.type == 'd') Serial.print(e.len_cm);
+    Serial.print(','); Serial.println(e.maxErr_mm / 10.0f, 2);
+  }
+  Serial.println(F("-----------------------------------------------"));
 }
 
 // ----------------------------- calibration -----------------------------
@@ -298,8 +375,12 @@ void loadCal() {
     cal.rightTpc = DEF_RIGHT_TPC;
     cal.distCorr = DEF_DIST_CORR;
     cal.lastValid = 0;
+    cal.kp = DEF_KP;
+    cal.ki = DEF_KI;
     EEPROM.put(0, cal);
   }
+  KP = cal.kp;
+  KI = cal.ki;
 }
 
 void showCal() {
@@ -307,6 +388,8 @@ void showCal() {
   Serial.print(F("LEFT_TICKS_PER_CM  = ")); Serial.println(cal.leftTpc, 4);
   Serial.print(F("RIGHT_TICKS_PER_CM = ")); Serial.println(cal.rightTpc, 4);
   Serial.print(F("DISTANCE_CORRECTION= ")); Serial.println(cal.distCorr, 4);
+  Serial.print(F("KP = ")); Serial.print(KP, 3);
+  Serial.print(F("   KI = ")); Serial.println(KI, 3);
   if (cal.lastValid) {
     Serial.println(cal.lastValid == 2 ? F("---- LAST RUN: STOPPED BY STEERING FAULT ----")
                                       : F("---- LAST RUN ----"));
@@ -455,9 +538,17 @@ void handleCommand(char *line) {
     basePwm = constrain(atoi(arg), MIN_PWM, MAX_PWM);
     Serial.print(F("base PWM = ")); Serial.println(basePwm);
   } else if (!strcmp(cmd, "kp") && arg) {
-    KP = atof(arg); Serial.print(F("KP = ")); Serial.println(KP, 2);
+    float old = KP;
+    KP = cal.kp = atof(arg); EEPROM.put(0, cal);
+    histAdd('p', old, KP, 0, 0);
+    Serial.print(F("KP = ")); Serial.print(KP, 3); Serial.println(F("  (saved)"));
   } else if (!strcmp(cmd, "ki") && arg) {
-    KI = atof(arg); Serial.print(F("KI = ")); Serial.println(KI, 2);
+    float old = KI;
+    KI = cal.ki = atof(arg); EEPROM.put(0, cal);
+    histAdd('i', old, KI, 0, 0);
+    Serial.print(F("KI = ")); Serial.print(KI, 3); Serial.println(F("  (saved)"));
+  } else if (!strcmp(cmd, "history")) {
+    printHistory();
   } else if (!strcmp(cmd, "y") && arg) {
     // Arc model: sideways offset y after distance L -> wheel ratio error
     //   eps = 2 * y * track / L^2      (+y = ended right)
@@ -468,6 +559,7 @@ void handleCommand(char *line) {
     float old = cal.leftTpc;
     cal.leftTpc *= (1.0f - eps);
     EEPROM.put(0, cal);
+    histAdd('y', old, cal.leftTpc, y, L);
     Serial.print(F("over ")); Serial.print(L, 0);
     Serial.print(F(" cm: ratio error ")); Serial.print(eps * 100.0f, 3);
     Serial.print(F(" %  ->  LEFT_TICKS_PER_CM ")); Serial.print(old, 4);
@@ -480,6 +572,7 @@ void handleCommand(char *line) {
       float old = cal.distCorr;
       cal.distCorr *= real / L;
       EEPROM.put(0, cal);
+      histAdd('d', old, cal.distCorr, real, L);
       Serial.print(F("DISTANCE_CORRECTION ")); Serial.print(old, 4);
       Serial.print(F(" -> ")); Serial.print(cal.distCorr, 4);
       Serial.println(F("  (saved)"));
@@ -490,7 +583,7 @@ void handleCommand(char *line) {
     cal.magic = 0; EEPROM.put(0, cal); loadCal();
     Serial.println(F("calibration reset to defaults"));
   } else {
-    Serial.println(F("commands: dump | show | go | abort | len <cm> | speed <pwm> | kp <v> | ki <v> |"));
+    Serial.println(F("commands: dump | history | show | go | abort | len <cm> | speed <pwm> | kp <v> | ki <v> |"));
     Serial.println(F("          y <cm> [driven cm] | d <cm> | test | ticks | reset"));
   }
 }
