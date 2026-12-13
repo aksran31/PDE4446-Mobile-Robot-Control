@@ -1,0 +1,20 @@
+test,date,sketch,controller,speed_pwm,left_trim,left_ticks_per_cm,right_ticks_per_cm,run_length_cm,end_offset_cm,direction,note
+1,2026-12-13,Step 1,original gains (KI 0.04 decay 0.97),135,7,15.3000,15.69,250,42,L,stopped by hand at 250 cm
+2,2026-12-13,Step 1,original gains (KI 0.04 decay 0.97),135,7,15.5900,15.69,400,17,R,
+3,2026-12-13,Step 1,original gains (KI 0.04 decay 0.97),135,7,15.5433,15.69,400,3,,S-shaped path; best of several inconsistent runs
+4,2026-12-13,Step 1B,KI 2 no decay,135,7,15.5433,15.69,400,17,L,
+5,2026-12-13,Step 1B,KI 2 no decay,135,7,15.5899,15.69,400,35,L,
+6,2026-12-13,Step 1B,KI 2 no decay,135,7,15.5899,15.69,400,52,L,veered from about 170 cm
+7,2026-12-13,Step 1B,KI 2 no decay,135,7,15.5899,15.69,400,14,L,
+8,2026-12-13,Step 1C,KI 2 no decay,110,7,15.4000,15.69,400,39,R,
+9,2026-12-13,Step 1C,KI 2 no decay,110,7,15.5500,15.69,400,35,R,
+10,2026-12-13,Step 1C,KI 2 no decay,110,7,15.7000,15.69,400,1,R,
+11,2026-12-13,Step 1C,KI 2 no decay,110,7,15.7000,15.69,400,14,R,
+12,2026-12-13,Step 1C,KI 2 no decay,110,7,15.7000,15.69,400,14,R,
+13,2026-12-13,Step 1C,KI 2 no decay,110,7,15.7000,15.69,400,8,R,
+14,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7000,15.69,400,14,R,trim 7 -> 2
+15,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7700,15.69,400,23,,direction not recorded
+16,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7100,15.69,400,12,R,
+17,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7300,15.69,400,23,R,approximate
+18,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7500,15.69,400,23,R,approximate
+19,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7050,15.69,400,19,R,
