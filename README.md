@@ -1,204 +1,97 @@
 # PDE4446 – Mobile Robot Motion Control
 
-**Module:** PDE4446 – Motion Control  
-**Platform:** Two-wheel differential-drive mobile robot  
-**Controller:** Arduino-compatible board (confirm the exact board supplied with the kit)  
-**Language:** Arduino C++  
-**Status:** Current control implementation prepared; hardware integration, calibration and testing must be verified on the physical robot.
+**Module:** PDE4446 – Motion Control (Coursework 1, group project)
+**Platform:** Pololu TI-RSLK MAX two-wheel differential-drive chassis
+**Controller:** Arduino Uno (powered from the chassis)
+**Sensors:** two wheel encoders (one channel each), HC-SR04 ultrasonic sensor
+**Indicators:** green, yellow and red LEDs
+**Language:** Arduino C++
+
+![Robot](assets/images/a.jpeg)
 
 ## Overview
 
-This group project develops a mobile-robot control system that travels along a defined course, performs three scheduled one-second stops, detects and avoids a plastic cone, and indicates its operating mode using LEDs.
+The robot drives a straight 446.8 cm route. Along the way it:
 
-The robot uses two independently driven DC motors. Wheel encoders provide motion feedback so the controller can compare left- and right-wheel travel and correct steering drift using PID control. A forward-facing ultrasonic sensor measures distance to obstacles.
+- drives straight using encoder feedback and a PID heading controller;
+- stops three times, for 1 second each, after every 3 seconds of driving;
+- detects a 10 × 10 × 12 cm obstacle, slows down, and drives around it in **one smooth, continuous arc**;
+- returns to its original heading after the obstacle and goes back to normal speed;
+- shows its operating mode with LEDs.
 
-The current implementation includes encoder-based wheel-distance measurement, PID straight-line correction, ultrasonic obstacle detection and distance validation, reduced-speed operation with hysteresis, a predefined geometric avoidance manoeuvre, PWM speed control and gradual motor stopping.
+The 3-second stop timer also runs **during** the obstacle arc. If a stop is due mid-arc, the robot stops where it is for 1 second, then finishes the same arc.
 
-> **Hardware verification note:** The pin assignments and motor direction polarity below describe the current sketch, not a guarantee that they match every board or chassis revision. Confirm the actual board, motor-driver interface, encoder connections, sensor wiring and LED connections before powering the robot. Test with the wheels raised first.
+## Final program
 
-## Required behaviour
+`src/main/main.ino` (final version **v6**)
 
-### Scheduled driving and stops
-
-The program is intended to perform three driving intervals, each followed by a one-second stop:
-
-| Stage | Intended behaviour |
+| Feature | How it works |
 |---|---|
-| Driving interval 1 | Drive for 3 seconds |
-| Stop 1 | Stop for 1 second |
-| Driving interval 2 | Drive for 3 seconds |
-| Stop 2 | Stop for 1 second |
-| Driving interval 3 | Drive for 3 seconds |
-| Stop 3 | Stop for 1 second |
-| Final course phase | Continue under distance-based control until the target course progress is reached, then stop |
+| Straight-line control | PID on the left−right wheel distance difference, with a working integral (KI 2, no decay) that removes the steady error |
+| Calibration | `LEFT_TICKS_PER_CM` measured by repeated 400 cm test runs (see [testing](docs/testing.md)) |
+| Heading memory | The heading reference is kept through all three stops instead of being reset each segment |
+| Scheduled stops | 3 × (3 s drive + 1 s stop), counted globally so a stop can happen inside the obstacle arc |
+| Obstacle detection | Ultrasonic pinged every 40 ms; avoidance starts only when 3 readings in a row are within 55 cm **and** agree within 6 cm |
+| Obstacle avoidance | Closed-loop arc: the robot follows a planned heading-vs-distance profile (arc out → diagonal → arc straight → pass → arc in → diagonal → arc straight) |
+| Return to path | The arc profile ends at the original heading; the remaining error is handed to the straight-line PID |
+| Speed control | Normal 110 PWM, slow 90 PWM from 70 cm, arc 110 PWM, deceleration before each stop (never below PWM 80) |
 
-The three timed driving intervals and three scheduled stops account for a nominal 12 seconds before the final distance-based phase. Therefore, the complete run is **not necessarily limited to 12 seconds**.
-
-Obstacle avoidance and blocking sensor measurements can also affect the actual elapsed time. The current timing accounting during avoidance is not fully consistent, so the exact driving time should be measured during testing rather than assumed.
-
-### Obstacle detection and avoidance
-
-During driving, the ultrasonic sensor measures distance to an obstacle. The current sketch:
-- Enters slow mode when the measured distance is at or below **35 cm**.
-- Leaves slow mode when the measured distance reaches or exceeds **45 cm**.
-- Triggers avoidance when a valid reading is at or below **10 cm**.
-- Validates measured distances against configured minimum and maximum limits.
-
-The separate 35 cm and 45 cm thresholds implement **hysteresis**, helping prevent rapid switching between normal and slow modes.
-
-The avoidance routine uses a predefined sequence of approximately 45-degree turns and diagonal travel. Its calculated lateral clearance is based on the chassis radius, cone half-width, minimum gap and safety margin. The routine is geometric and predefined; it is not dynamic path planning.
-
-> **Important limitation:** Sensor readings taken during avoidance turns and straight legs are not used to re-plan the manoeuvre. The robot therefore does not actively respond to a second obstacle encountered during that sequence. Test the manoeuvre in a clear area; it is not a guaranteed collision-free path.
-
-## Hardware
-
-The intended hardware includes:
-- Two-wheel differential-drive chassis.
-- Two DC gear motors and a compatible motor driver.
-- Arduino-compatible controller.
-- Left and right wheel encoders.
-- Forward-facing ultrasonic distance sensor (the sketch uses TRIG and ECHO pins in an HC-SR04-style arrangement).
-- Green, yellow and red LEDs with suitable current-limiting resistors.
-- Suitable motor and controller power supplies, with a common ground where required by the wiring.
-
-Confirm the exact kit and board documentation before connecting the system. Do not assume pin compatibility or motor-driver polarity is identical across board revisions.
-
-## Current sketch pin map
-
-The following table reflects the pin assignments in the current code:
-
-| Function | Pin |
-|---|---:|
-| Left motor direction | D7 |
-| Left motor PWM | D5 |
-| Right motor direction | D8 |
-| Right motor PWM | D6 |
-| Left encoder input | D2 |
-| Right encoder input | D3 |
-| Ultrasonic TRIG | D9 |
-| Ultrasonic ECHO | D10 |
-| Green LED – normal driving | A0 |
-| Yellow LED – slow mode / deceleration / avoidance | A1 |
-| Red LED – scheduled stop / stopped state | A2 |
-
-The current sketch counts rising edges on the two encoder inputs using interrupts. It does **not** implement full direction-aware quadrature decoding using both encoder channels. Confirm encoder output wiring and signal levels against the actual kit.
-
-## Main control techniques
-
-### Encoder feedback and PID control
-
-Encoder pulse counts are converted into estimated wheel distances using separate left- and right-wheel calibration values. The controller compares wheel distances and uses a PID calculation to adjust motor PWM values.
-
-A fixed left-motor trim is also applied as calibration compensation. It is separate from the dynamic PID correction.
-
-### Ultrasonic obstacle detection
-
-The sketch triggers the ultrasonic sensor and measures the echo pulse duration. Distance is estimated using the speed of sound and round-trip travel time:
-
-\[
-\text{Distance} = \frac{\text{Echo duration} \times 0.0343}{2}
-\]
-
-The code validates readings and uses a confidence counter for the close-obstacle trigger. In the current configuration, the counter increases by 2 for a valid reading at or below 10 cm, and the trigger threshold is 2. Therefore, one valid close reading is sufficient to trigger avoidance; several consecutive close readings are not required.
-
-### Speed management
-
-- Normal driving uses the configured base PWM speed.
-- Slow mode uses a lower PWM speed.
-- Hysteresis uses 35 cm to enter slow mode and 45 cm to leave it.
-- The program gradually reduces PWM before scheduled stopping.
-- The motor stop routine reduces PWM in steps.
-
-**Filtering note:** The current code does not implement a moving-average filter. Range validation, the confidence counter and hysteresis are used instead. The stepped motor stop is not a moving-average filter.
-
-### Obstacle-avoidance geometry
-
-The current configuration calculates a required lateral offset from the chassis radius, cone half-width, minimum obstacle gap and safety margin. It then uses a sequence of 45-degree turns, diagonal travel and a short side movement to pass the obstacle and return towards the original heading.
-
-The manoeuvre relies on calibrated wheel travel and turning behaviour. Actual clearance and return-to-path accuracy must be verified experimentally.
+The full design is in [docs/system-design.md](docs/system-design.md).
 
 ## Repository structure
 
 ```text
 .
 ├── README.md
-├── .gitignore
-├── LICENSE
 ├── src/
-│   └── main/
-│       └── main.ino
+│   ├── main/
+│   │   └── main.ino                     final program (v6)
+│   └── Testing Stages/
+│       ├── Stage1 ... Stage8            earlier stage tests
+│       └── Stage9_Straight_Calibration  Step 1C calibration sketch (left / trim / speed commands, EEPROM run log)
 ├── docs/
 │   ├── system-design.md
-│   ├── wiring.md
-│   └── testing.md
+│   ├── testing.md
+│   ├── calibration_log.csv
+│   └── wiring.md
 └── assets/
-    ├── images/
-    └── diagrams/
+    └── images/
 ```
 
-## Getting started
+## How to run
 
-1. Install the Arduino IDE.
-2. Clone or download this repository.
-3. Open `src/main/main.ino`.
-4. Select the correct board and serial port for the actual controller.
-5. Verify every pin connection against the physical wiring.
-6. Raise the robot so its wheels are clear of the floor.
-7. Check motor direction and confirm that the emergency stop procedure is understood.
-8. Turn each wheel by hand and verify that the corresponding encoder count changes.
-9. Test the ultrasonic sensor and each LED independently.
-10. Calibrate wheel distance and turning behaviour on a clear test surface.
-11. Test straight-line PID correction at low speed.
-12. Test the obstacle routine in a controlled, unobstructed area.
-13. Record measured results, issues and changes in `docs/testing.md`.
+1. Open `src/main/main.ino` in the Arduino IDE, select **Arduino Uno** and the right port, then upload.
+2. Place the robot on the start line using a **start jig**: a book or box laid square across the route, with the robot's back pressed flat against it. This makes the starting direction repeatable (1° of misalignment is about 7 cm off at the finish).
+3. Switch on. The red LED shows for 5 s, then the robot starts.
+4. Serial Monitor (optional): **9600 baud**. It prints each segment, stop, obstacle detection and the final progress.
 
-Do not run the avoidance routine near people, furniture or fragile objects. Keep a hand near the power switch during initial tests.
+### Tuning parameters (top of `main.ino`)
 
-## Operating modes and LED indication
-
-| Mode | LED | Intended indication |
+| Parameter | Value | Use |
 |---|---|---|
-| Normal driving | Green (A0) | Normal forward movement |
-| Slow mode / deceleration | Yellow (A1) | Reduced speed |
-| Obstacle avoidance | Yellow (A1) | Avoidance manoeuvre in progress |
-| Scheduled stop | Red (A2) | Motors stopped for the scheduled one-second interval |
-| Startup / finished | Red (A2) | Startup indication or course completed and robot stopped |
+| `LEFT_TICKS_PER_CM` | 15.70 | Left/right encoder ratio; the main straightness calibration |
+| `HEADING_TRIM_DEG` | 0.0 | If the robot still ends consistently to one side from the jig: offset_cm ÷ 7.8 (positive if it ends right) |
+| `STOP_COAST_COMPENSATION_CM` | 2.5 | Stops this far early to allow for coasting; adjust from the measured finish distance |
+| `BASE_SPEED` | 110 | Speed used during calibration; recheck straightness if you raise it |
+| `ARC_RADIUS_CM` | 30 | Radius of the avoidance curves (bigger = gentler, needs earlier detection) |
+| `SAFETY_MARGIN_CM` | 4.0 | Extra sideways clearance on top of the 4 cm minimum gap |
+| `DETECT_TRIGGER_CM` | 55 | Obstacle distance that starts the avoidance |
 
-The startup indication and final stopped state use the red LED in the current sketch. Verify physical LED wiring before testing.
+## Results summary
 
-## Testing and evaluation
+Measured results are in [docs/testing.md](docs/testing.md). In short:
 
-Testing should be carried out incrementally:
-
-1. Motor direction and PWM test.
-2. Encoder pulse-count and wheel-distance calibration.
-3. Straight-line PID correction test.
-4. Three scheduled driving intervals and stop test.
-5. Ultrasonic distance and valid-reading test.
-6. Slow-mode entry and release test.
-7. Obstacle-avoidance geometry and clearance test.
-8. Final distance-based phase test.
-9. Integrated repeated-run test.
-
-For each test, record the test setup and surface, parameter values, expected behaviour, measured result, observed errors and changes made.
-
-Enter actual measured values in [`docs/testing.md`](docs/testing.md). Do not report illustrative, calculated or expected values as measured experimental results.
+- The left/right ticks-per-cm values from the original hand-push calibration (15.30 / 15.69) made the robot curve noticeably over 4 m. Measured 400 cm runs gave **15.70 / 15.69**, practically equal, as expected for identical motors and encoders.
+- The original PID integral could never act (decay 0.97 per loop), so a constant left−right error of about 2.5 cm remained, and every run ended differently. With a working integral, the logged left−right difference stays within ±0.3 cm for the whole run.
+- With the measured calibration at PWM 110, 400 cm runs ended about **1–14 cm right** of the line (5 runs).
 
 ## Known limitations
 
-- The actual controller, motor driver and wiring must be verified against the physical kit.
-- Encoder counts are based on rising edges from the two encoder inputs; full direction-aware quadrature decoding is not implemented.
-- PID gains and wheel calibration values require physical tuning and may behave differently with changes in battery voltage, wheel friction and floor surface.
-- Ultrasonic readings can be inconsistent depending on cone angle, shape, distance and nearby surfaces.
-- No moving-average filter is implemented for ultrasonic readings.
-- A single valid reading at or below 10 cm can trigger avoidance in the current confidence-counter configuration.
-- Slow mode uses fixed distance thresholds rather than adapting to robot speed or measured stopping distance.
-- The avoidance manoeuvre follows predefined geometry and does not dynamically calculate a path around the cone.
-- Sensor readings during avoidance turns and legs are discarded, so the robot does not re-plan around additional obstacles during the manoeuvre.
-- Course progress is accumulated from average wheel travel, including turning and avoidance movement. It is therefore not a pure measurement of progress along the original straight route.
-- Obstacle-avoidance timing is not accounted for consistently across all turns and legs. Actual elapsed time and driving time may differ from the nominal schedule.
-- The ultrasonic `pulseIn()` measurement is blocking and can temporarily interrupt regular control-loop updates.
-- The manoeuvre and stopping distances require repeated physical testing; the code does not guarantee collision avoidance or exact return to the original path.
+- Only wheel encoders sense heading (no gyroscope or compass). Wheel slip, floor joints, caster drag and start misalignment are invisible to them, which leaves a run-to-run spread of roughly ±10 cm over 4 m.
+- Encoders count rising edges on one channel only, so direction is not sensed. The robot only drives forward.
+- The ultrasonic sensor cannot tell where the obstacle sits sideways. The robot always passes on the right, and assumes the obstacle is roughly on the route.
+- `pulseIn()` blocks for up to 7 ms per reading.
+- Calibration depends on battery level and speed. Recheck after changing either.
 
 ## Contributors
 
@@ -207,4 +100,4 @@ Enter actual measured values in [`docs/testing.md`](docs/testing.md). Do not rep
 
 ## Academic context
 
-Developed as a group coursework project for **PDE4446 – Motion Control**.
+Developed as a group coursework project for **PDE4446 – Motion Control**, Middlesex University Dubai.
