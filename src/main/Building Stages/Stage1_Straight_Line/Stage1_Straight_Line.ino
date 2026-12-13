@@ -16,7 +16,7 @@
  *   to EEPROM while driving. Even if you lift the robot or switch it off
  *   mid-run, everything up to that moment is kept. After a run: plug in
  *   USB, open the Serial Monitor and type  dump  -> CSV you can paste
- *   into Excel. Up to 40 s of driving is logged (every 0.3 s).
+ *   into Excel. Up to 16 s of driving is logged (every 0.12 s).
  *   While a log has not been dumped yet, the robot will NOT auto-start
  *   (red LED blinks), so plugging in USB cannot overwrite it.
  *
@@ -54,7 +54,7 @@
  *   show         calibration + last run summary
  *   len <cm>     test length (default 400)
  *   speed <pwm>  base PWM (default 135)
- *   kp <v> / ki <v>   heading gains, SAVED (defaults 2.85 / 2.0)
+ *   kp <v> / ki <v>   heading gains, SAVED (defaults = your original 2.85 / 0.04)
  *   test         encoder / wheel self-test (wheels OFF the ground!)
  *   ticks        toggle live encoder counts (push the robot by hand)
  *   reset        restore default calibration
@@ -93,26 +93,18 @@ int         basePwm        = 135;
 const int   LEFT_TRIM      = 7;        // from your original code
 const int   MIN_PWM        = 48;       // MIN_ACTIVE_PWM from your original code
 const int   MAX_PWM        = 200;
-const int   START_PWM      = 90;       // kick-start: your LEFT motor barely turns at
-                                       // PWM 68 while the right turns at 34 (run log),
-                                       // so ramping up from low PWM kicked it left
-const float RAMP_UP_S      = 0.4f;     // START_PWM -> full speed in this time
+const float RAMP_UP_S      = 0.6f;     // 0 -> full speed in this time (less slip)
 const float DECEL_CM       = 30.0f;    // start slowing this far before the end
-const int   DECEL_MIN_PWM  = 80;       // never slow below this while driving: the
-                                       // left motor stalls below ~70 and kicks the robot
 const float COAST_CM       = 2.5f;     // cut motors this far before the end
 float       testLenCm      = 400.0f;
 
 // ---------------- HEADING PID (same as your original code) ----------------
 // error = left cm - right cm  (that is heading x track width)
-// KI: the original 0.04 with INTEGRAL_DECAY 0.97 per loop could never build
-// up (decay wiped it in ~0.3 s), so a constant L-R error of 2.4 cm stayed
-// (run log) = constant heading offset. Now: no decay, KI = 2.
-const float DEF_KP = 2.85f, DEF_KI = 2.0f;
+const float DEF_KP = 2.85f, DEF_KI = 0.04f;  // your original gains
 float KP = DEF_KP, KI = DEF_KI, KD = 0.40f; // change with kp <v> / ki <v> (SAVED)
 const float MAX_CORR_RATIO = 0.28f;    // of the current speed, as in the original
-const float I_LIMIT        = 15.0f;    // KI 2 x 15 = 30 PWM max from the integral
-const float I_DECAY        = 1.0f;     // no leak - the integral must hold its value
+const float I_LIMIT        = 10.0f;
+const float I_DECAY        = 0.97f;
 
 const unsigned long LOOP_US       = 10000;  // fixed 100 Hz control loop
 const unsigned long AUTO_START_MS = 5000;   // 0 = no auto start
@@ -120,7 +112,7 @@ const float STEER_FAULT_CM        = 6.0f;   // L-R difference that aborts the ru
 const float STOP_NEAR_CM          = 20.0f;  // something this close ahead -> stop
 
 // ---------------- EEPROM: CALIBRATION (bytes 0..63) ----------------
-const uint16_t MAGIC = 0x5134;         // changed -> new defaults load on upload
+const uint16_t MAGIC = 0x5133;         // changed -> new defaults load on upload
 struct Cal {
   uint16_t magic;
   float leftTpc, rightTpc, distCorr;
@@ -155,8 +147,8 @@ void histAdd(char type, float before, float after, float meas_cm, float len_cm);
 const uint16_t LOG_MAGIC     = 0x10A7;
 const int      LOG_HDR       = 212;
 const int      LOG_DATA      = 220;
-const uint16_t LOG_PERIOD_MS = 300;
-const uint16_t LOG_MAX       = (1024 - LOG_DATA) / 6;   // 134 samples = 40 s
+const uint16_t LOG_PERIOD_MS = 120;
+const uint16_t LOG_MAX       = (1024 - LOG_DATA) / 6;   // 134 samples = 16 s
 enum : uint8_t { R_RUNNING, R_FINISHED, R_STEER_FAULT, R_OBSTACLE, R_ABORT };
 
 // Background EEPROM writer: one byte per pass when the EEPROM is ready,
@@ -457,9 +449,9 @@ void runStep(float dt) {
 
   // Speed profile: ramp up (less wheel slip), slow down near the end
   float t = (millis() - runStartMs) / 1000.0f;
-  float speed = START_PWM + (basePwm - START_PWM) * fminf(1.0f, t / RAMP_UP_S);
+  float speed = basePwm * fminf(1.0f, t / RAMP_UP_S);
   if (remaining < DECEL_CM) {
-    float s = DECEL_MIN_PWM + (basePwm - DECEL_MIN_PWM) * (remaining / DECEL_CM);
+    float s = MIN_PWM + (basePwm - MIN_PWM) * (remaining / DECEL_CM);
     speed = fminf(speed, s);
   }
   speed = fmaxf(speed, (float)MIN_PWM);

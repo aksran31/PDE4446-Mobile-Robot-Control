@@ -30,3 +30,97 @@ Measure, then type:  y <sideways cm, + right> [distance driven]   d <real cm>
 # RUN 400 cm  (hand/foot in front of the sensor stops it)
 # END: stopped: steering fault (L-R > 6 cm)
 # time 0.98 s, counted distance 10.1 cm. 
+=============================
+---------- CALIBRATION HISTORY (CSV) ----------
+change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
+(none yet)
+# RUN 400 cm  (hand/foot in front of the sensor stops it)
+# END: stopped: something in front of the sensor (hand/foot/wall)
+# time 0.83 s, counted distance 2.3 cm.  Type 'dump' for the full log.
+STEP 1 - STRAIGHT LINE CALIBRAmething in front of the sensor (hand/foot/wall)). Type 'dump' to print it. Auto-start is OFF until then.
+STEP 1 - STRAIGHT LINE CALIBRATION + RUN LOG
+---- CALIBRATION ----
+LEFT_TICKS_PER_CM  = 15.5433
+RIGHT_TICKS_PER_CM = 15.6900
+DISTANCE_CORRECTION= 1.0000
+KP = 2.850   KI = 0.040
+Measure, then type:  y <sideways cm, + right> [distance driven]   d <real cm>
+# A run log is saved (stopped: something in front of the sensor (hand/foot/wall)). Type 'dump' to print it. Auto-start is OFF until then.
+15.1,2629,2612,169.1,166.5,2.66,136,140
+15.2,2651,2635,170.6,167.9,2.61,134,142
+15.4,2676,2659,172.2,169.5,2.69,134,142
+15.5,2698,2681,173.6,170.9,2.71,134,142
+15.6,2722,2705,175.1,172.4,2.72,134,142
+15.7,2744,2727,176.5,173.8,2.73,131,145
+15.8,2768,2752,178.1,175.4,2.68,134,142
+16.0,2790,2774,179.5,176.8,2.70,134,142
+---------- SUMMARY ----------
+Final ticks  left 2790  right 2774
+Tick ratio left/right = 1.0058
+Distance  left 179.5 cm  right 176.8 cm
+=============================
+---------- CALIBRATION HISTORY (CSV) ----------
+change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
+(none yet)
+38.1,2769,2780,177.6,177.2,0.43,132,144
+38.4,2794,2805,179.2,178.8,0.44,135,141
+38.7,2815,2827,180.6,180.2,0.39,132,144
+39.0,2839,2852,182.1,181.8,0.33,135,141
+39.3,2861,2875,183.5,183.2,0.28,132,144
+39.6,2887,2901,185.2,184.9,0.29,132,144
+39.9,2908,2923,186.5,186.3,0.23,135,141
+---------- SUMMARY ----------
+Final ticks  left 2908  right 2923
+Tick ratio left/right = 0.9949
+Distance  left 186.5 cm  right 186.3 cm
+=============================
+---------- CALIBRATION HISTORY (CSV) ----------
+change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
+1,LEFT_TICKS_PER_CM (y = sideways cm),15.5433,15.5899,-17.0,400,6.00
+-----------------------------------------------
+========== RUN LOG ==========
+End: finished the set distance
+Samples: 28 every 300 ms
+cm use LEFT_TPC=15.5899 RIGHT_TPC=15.6900
+t_s,left_ticks,right_ticks,left_cm,right_cm,LminusR_cm,pwmL,pwmR
+0.0,0,0,0.0,0.0,0.00,0,0
+0.3,143,138,9.2,8.8,0.38,123,129
+0.6,381,363,24.4,23.1,1.30,137,139
+0.9,629,603,40.3,38.4,1.91,134,142
+1.2,875,846,56.1,53.9,2.21,135,141
+1.5,1118,1094,71.7,69.7,1.99,131,145
+1.8,1361,1344,87.3,85.7,1.64,134,142
+2.1,1602,1593,102.8,101.5,1.23,132,144
+2.4,1843,1839,118.2,117.2,1.01,131,145
+2.7,2085,2085,133.7,132.9,0.85,134,142
+========== RUN LOG ==========
+End: finished the set distance
+Samples: 35 every 300 ms
+cm use LEFT_TPC=15.7000 RIGHT_TPC=15.6900
+t_s,left_ticks,right_ticks,left_cm,right_cm,LminusR_cm,pwmL,pwmR
+0.0,0,0,0.0,0.0,0.00,0,0
+0.3,124,121,7.9,7.7,0.19,110,105
+0.6,316,305,20.1,19.4,0.69,112,114
+0.9,514,499,32.7,31.8,0.94,113,113
+1.2,711,695,45.3,44.3,0.99,115,111
+1.5,906,891,57.7,56.8,0.92,115,111
+1.8,1100,1087,70.1,69.3,0.78,112,114
+2.1,1293,1282,82.4,81.7,0.65,112,114
+2.4,1486,1477,94.6,94.1,0.51,114,112
+9.0,5584,5581,355.7,355.7,-0.04,109,112
+9.3,5768,5765,367.4,367.4,-0.04,109,112
+9.6,5951,5947,379.0,379.0,0.01,100,103
+9.9,6119,6116,389.7,389.8,-0.06,90,92
+10.2,6260,6256,398.7,398.7,0.00,0,0
+---------- SUMMARY ----------
+Final ticks  left 6260  right 6256
+Tick ratio left/right = 1.0006
+Distance  left 398.7 cm  right 398.7 cm
+=============================
+---------- CALIBRATION HISTORY (CSV) ----------
+change,parameter,before,after,measured,run_length_cm,max_LminusR_cm
+1,LEFT_TICKS_PER_CM (y = sideways cm),15.5433,15.5899,-17.0,400,6.00
+2,LEFT_TICKS_PER_CM (y = sideways cm),15.5433,15.5500,0.0,0,1.30
+3,LEFT_TICKS_PER_CM (y = sideways cm),15.5500,15.7000,0.0,0,1.30
+-----------------------------------------------
+
