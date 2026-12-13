@@ -10,7 +10,7 @@
 - [Akamksha Ranil](https://github.com/Yaksran31)
 - [Mohammed Irfas M.](https://github.com/mohdirfas920)
  
-![Robot](assets/images/a.jpeg)
+![Robot](assets/images/c.jpeg)
  
 ## Overview
  
