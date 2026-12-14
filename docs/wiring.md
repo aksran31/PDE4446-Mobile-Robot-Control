@@ -16,7 +16,7 @@ The following table shows the pin assignments used in the current Arduino progra
 | Ultrasonic ECHO | D10 | Ultrasonic echo signal |
 | Green LED | A0 | Normal movement indication |
 | Yellow LED | A1 | Slow movement, deceleration and avoidance |
-| Red LED | A2 | Stopping indication |
+| Red LED | A2 | Start delay, scheduled stops and finish |
 
 ## Checks before power-up
 
@@ -34,7 +34,7 @@ The following table shows the pin assignments used in the current Arduino progra
 
 The current program uses encoder inputs on D2 and D3. Interrupts are configured to count rising edges from the encoder signals.
 
-The current implementation uses the encoder counts to estimate wheel travel and calculate movement corrections through the PID controller.
+The current implementation uses the encoder counts to estimate wheel travel, heading (left − right) and the sideways position from the route, and to calculate steering corrections through the PID controller.
 
 The program does not currently implement direction-aware quadrature decoding using separate A and B encoder channels. Therefore, the encoder measurements should not be treated as signed rotational measurements.
 
@@ -47,4 +47,6 @@ The motor driver is controlled using separate direction and PWM signals for each
 - LOW is configured as the forward direction.
 - HIGH is configured as the reverse direction.
 
-The program also applies a fixed left motor trim to compensate for differences between the two motors.
+The program also applies a fixed left motor trim (+2 PWM) to compensate for differences between the two motors.
+
+The left motor needs about PWM 70 to start turning from standstill (the right motor about 34), so the program never commands a moving speed below about PWM 80 and starts every run from PWM 78 (soft start).

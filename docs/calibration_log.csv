@@ -18,3 +18,4 @@ test,date,sketch,controller,speed_pwm,left_trim,left_ticks_per_cm,right_ticks_pe
 17,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7300,15.69,400,23,R,approximate
 18,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7500,15.69,400,23,R,approximate
 19,2026-12-13,Step 1C,KI 2 no decay,110,2,15.7050,15.69,400,19,R,
+20,2026-12-14,final_main v6 (course code),KI 2 no decay,110,2,15.7000,15.69,360,20.4,R,new floor; no obstacle; slow curve along the whole run -> RIGHT_DRIFT_CM = 20.4 (v6.2)

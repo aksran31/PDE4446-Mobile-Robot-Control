@@ -14,11 +14,11 @@
  
 ## Overview
  
-This project is a control system for a two-wheel mobile robot that travels along a straight 446.8 cm route. Along the route the robot:
+This project is a control system for a two-wheel mobile robot that travels along a straight 360 cm route. Along the route the robot:
  
 - drives in a straight line;
 - stops three times, for 1 second each, after every 3 seconds of driving;
-- detects an obstacle placed on the route, reduces its speed, and drives around it;
+- detects an obstacle placed anywhere on the route, reduces its speed, and drives around it in a smooth curve;
 - returns to its original path and normal speed after the obstacle;
 - shows its current operating mode with LEDs (normal driving, slowing/avoiding, stopping).
  
@@ -41,10 +41,10 @@ Pin connections: [docs/wiring.md](docs/wiring.md)
  
 | Parameter | Details |
 |---|---|
-| Route | Straight line, 446.8 cm, marked with tape |
+| Route | Straight line, 360 cm, along a floor tile seam; start and finish marked with tape |
 | Floor | Indoor tiled floor |
 | Obstacle | 10 × 10 × 12 cm box |
-| Start position | Robot placed against a fixed start jig at the start line |
+| Start position | Robot centre on the start line, square to the route |
 | Power | Chassis battery pack (fully charged before testing) |
 | Measurement | Tape measure: sideways offset from the route at the end, distance travelled, gap to the obstacle |
 | Logging | Serial Monitor output and on-board run logs |
@@ -56,13 +56,15 @@ Pin connections: [docs/wiring.md](docs/wiring.md)
 ├── README.md
 ├── src/
 │   ├── main/
-│   │   ├── final_main.ino        final program (upload this one)
+│   │   ├── final_main.ino        final program, v6.8 (upload this one)
+│   │   ├── Backup codes/         earlier versions of the course program (v1–v4)
 │   │   └── Building Stages/      calibration and development sketches
 │   └── Testing Stages/           stage-by-stage component tests
 ├── docs/
 │   ├── technical-report.md       design, control methods, calibration, testing
-│   ├── system-design.md
-│   ├── testing.md
+│   ├── system-design.md          design only (Part A of the report)
+│   ├── testing.md                testing only (Part B and C of the report)
+│   ├── calibration_log.csv       straight-line calibration runs
 │   └── wiring.md
 └── assets/
     ├── images/
@@ -73,8 +75,8 @@ Pin connections: [docs/wiring.md](docs/wiring.md)
  
 1. Open `src/main/final_main.ino` in the Arduino IDE.
 2. Select **Arduino Uno** and the correct port, then upload.
-3. Place the robot at the start line against the start jig, facing along the route.
-4. Switch on. The red LED shows during a short start delay, then the robot starts the course.
+3. Place the robot with its centre on the start line, facing along the route.
+4. Switch on. The red LED shows during a 2 s start delay, then the robot starts the course.
 5. Optional: open the Serial Monitor at **9600 baud** to follow the run.
  
 ## Development approach
@@ -84,4 +86,16 @@ The system was developed in stages: each component (motors, encoders, straight-l
 ## Academic context
  
 Developed as a group coursework project for **PDE4446 – Motion Control**, Middlesex University Dubai.
+
+## AI use declaration
+
+An AI assistant (Claude, by Anthropic) was used during this project to:
+
+- suggest control methods and explain the causes of problems found in testing;
+- write and revise parts of the Arduino code, including the final program;
+- check code logic in a PC simulation before floor tests;
+- analyse test measurements and frames from test videos;
+- draft and edit the documentation and presentation.
+
+The team built and wired the robot, ran all physical tests, took all measurements, chose which changes to keep, and tested every version on the robot. The team has reviewed all AI-assisted code and text and takes full responsibility for the submitted work.
  
