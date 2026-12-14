@@ -2,53 +2,7 @@
 #include <math.h>
 
 // =====================================================
-// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.8
-// v6.8 (marked "v6.8"):
-//  - slow mode starts earlier (95 cm instead of 70 cm) so the slow-down is
-//    long enough to see before the curve starts (55 cm)
-//    (note: the catch-up holds the robot to the planned stops, so the straight
-//    speed is set by STOP_SPACING_CM, and the 3-stops rule caps it)
-// v6.7 (marked "v6.7"):
-//  - VISIBLE slow-down at the obstacle: slow mode 85, arc 95 (normal 120)
-//  - FINAL DASH: after the 3rd stop the robot drives at FINAL_SPEED (150) to
-//    the finish - wins back the time spent slowing for the obstacle without
-//    moving the 3 stops. Slows down smoothly over the last FINISH_SLOW_CM.
-//  - CATCH-UP: after slowing for the obstacle the robot speeds up (max
-//    CATCHUP_MAX_SPEED) for the rest of that 3 s interval so the stops stay
-//    near 105 / 210 / 315 cm wherever the box is - evenly spaced, less time
-//    lost. If it is AHEAD of plan (fresh battery) it eases off a little, so
-//    the 3rd stop can't drift onto the finish line.
-// v6.6 (marked "v6.6") - course in ~16 s from switch-on:
-//  - start delay 5 s -> 2 s (START_DELAY_MS)
-//  - slow mode 90 -> 100 and obstacle arc 110 -> 115 (still slower than
-//    normal driving at 120, as the brief asks)
-//  - soft start 1.0 s -> 0.8 s
-// v6.5 changes (marked "v6.5") - faster course:
-//  - driving speed 110 -> 120. The 3 x (3 s + 1 s) is fixed by the brief, so
-//    the only time to win is the last stretch after the 3rd stop: faster
-//    driving puts the 3rd stop closer to the finish (~331 of 368 cm)
-//  - safety: if the finish is reached before all 3 stops (e.g. a much faster
-//    battery), the robot stops at the finish instead of driving past it
-// v6.4 changes (marked "v6.4"):
-//  - course +3 cm (368 cm)
-//  - LINE HOLD: the robot also tracks how far it is sideways from the line
-//    (from the encoder heading) and gently steers back onto it, so small
-//    knocks at the stops no longer leave a 1-3 cm wander in the path
-//  - fix: after the obstacle the drift correction was counted twice
-// v6.3 changes (marked "v6.3") - smoother motion, no jerks:
-//  - SPEED SLEW: every speed change (slow mode, obstacle arc, back to normal)
-//    is now gradual instead of a jump
-//  - STEERING at a fixed 100 Hz with a limit on how fast each wheel's power
-//    may change -> no twitching from single encoder ticks
-//  - gentler final cut-off when stopping
-// v6.2 changes (all marked "v6.2"):
-//  - SOFT START: speed builds up gradually and reaches full speed within 1 s,
-//    at the start and after every stop (also a stop during the obstacle arc)
-//  - SMOOTH STOPS: slows down gradually before every stop, also when a stop
-//    falls during the obstacle arc (before: motors were cut at once), and
-//    before the finish line
-//  - DRIFT CORRECTION: the robot curved slowly right (20.4 cm over 360 cm).
-//    The straight-line PID now steers a matching curve the other way.
+// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6
 // v6: the 3-second timer also runs during the obstacle arc. If the time is
 //     up mid-arc, the robot stops right there for 1 s (red LED), counts it as
 //     one of the 3 stops, then continues the same arc from where it stopped.
@@ -101,29 +55,18 @@ const float DISTANCE_CORRECTION_FACTOR = 1.00; // Multiply measured cm (e.g. 0.9
 const float STOP_COAST_COMPENSATION_CM = 2.50; // Stop early by cm to offset coasting
 
 // ---------------- COURSE SETTINGS ----------------
-const float COURSE_DISTANCE_CM = 368;   // v6.4: was 365 (+3 cm)
+const float COURSE_DISTANCE_CM = 446.8;
 
-const unsigned long START_DELAY_MS = 2000;  // v6.6: red LED before the start (was 5 s)
 const unsigned long DRIVE_TIME = 3000;
 const unsigned long STOP_TIME  = 1000;
 
 const int NUMBER_OF_STOPS = 3;
 
 // ---------------- MOTOR SPEEDS & TUNING ----------------
-const int BASE_SPEED  = 120; // v6.5: was 110 - faster course (stops ~109/220/331 cm).
-                             //     125 = faster still, but the 3rd stop gets within ~20 cm of the finish.
-                             //     Re-check RIGHT_DRIFT_CM after changing this.
-const int SLOW_SPEED  = 85;  // v6.7: was 100 - clearly visible slow-down near the obstacle
-const int LEG_SPEED   = 95;  // v6.7: was 115 - visibly slower round the obstacle (not lower: left motor stalls in the curve)
-const int FINAL_SPEED = 150; // v6.7: speed after the 3rd stop (final dash to the finish)
-// v6.7: catch-up after the obstacle
-const float STOP_SPACING_CM   = 105.0f;  // planned stops 105/210/315 cm. THIS sets the straight-line
-                                         //   speed (the robot speeds up / eases off to hit these).
-                                         //   Do not raise: at 112 the 3rd stop reaches ~351-365 cm.
-const int   CATCHUP_MAX_SPEED = 150;
-const int   CATCHUP_MIN_SPEED = 100;     // when AHEAD of plan (e.g. fresh battery) ease off, not below this
-// measured: PWM 110 -> 39 cm/s, PWM 135 -> 52 cm/s  =>  PWM ~ 35 + 1.92 * (cm/s)
-const float PWM_OFFSET = 35.0f, PWM_PER_CMPS = 1.92f;
+const int BASE_SPEED  = 110; // v5: was 135 - straightness was calibrated at 110.
+                             //     Raise only after re-checking straightness at the new speed
+const int SLOW_SPEED  = 90;  // v4: was 75 - left motor stalls below ~70
+const int LEG_SPEED   = 110; // v5: arc speed (inner wheel stays above the left motor's stall point)
 const int PIVOT_SPEED = 90;  // v4: was 72 - outer wheel must clearly turn
 
 const int MIN_ACTIVE_PWM = 48;
@@ -145,43 +88,8 @@ const float INTEGRAL_DECAY       = 1.00;  // v4: was 0.97 per loop -> integral n
 const float MAX_CORRECTION_RATIO = 0.28;
 
 // ---------------- DECELERATION ----------------
-const unsigned long DECEL_TIME = 800;   // v6.2: was 550 - gentler slow-down before each stop
+const unsigned long DECEL_TIME = 550;
 const int MIN_DECEL_SPEED = 80;   // v4: was 55 - left motor stalls below ~70
-
-// ---------------- v6.2: SOFT START ----------------
-// From standstill the speed rises from START_PWM to the wanted speed over
-// RAMP_UP_MS (no jump -> no wheel slip). START_PWM is just above the point
-// where the left motor starts to turn (~70).
-const unsigned long RAMP_UP_MS = 800;   // v6.6: was 1000 - full speed within 0.8 s
-const int START_PWM = 78;
-// slow down over the last FINISH_SLOW_CM before the finish line
-const float FINISH_SLOW_CM = 35.0f;   // v6.7: was 20 - more room to slow down from the final dash
-
-// ---------------- v6.3: SMOOTHING ----------------
-const float SPEED_SLEW_PWM_PER_S = 80.0f;   // max change of the driving speed per second (speeding up)
-const float SPEED_SLEW_DOWN_PWM_PER_S = 130.0f;  // v6.7: slowing down may be a bit quicker
-const unsigned long PID_PERIOD_US = 10000;  // steering updates every 10 ms (100 Hz)
-const int MAX_WHEEL_STEP_PWM = 8;           // max change of one wheel's PWM per update
-float smoothSpeed = 0.0f;                   // the speed actually used (follows the wanted speed)
-
-// ---------------- v6.4: LINE HOLD ----------------
-// Sideways position is estimated from the heading: y += distance * angle.
-// The robot steers back onto the line as if aiming at a point LINE_LOOKAHEAD_CM
-// ahead on it (bigger = gentler). The correction is limited to a few degrees.
-const float LINE_LOOKAHEAD_CM   = 50.0f;
-const float LINE_MAX_CORR_CM    = 2.0f;     // max extra L-R steering (~8 deg)
-float lateralCm = 0.0f;                     // estimated sideways offset, +ve = right of the line
-unsigned long lastSlewMs = 0;
-
-// ---------------- v6.2: DRIFT CORRECTION ----------------
-// Run WITHOUT the box, robot centre on the start line, measure where the
-// centre ends:  RIGHT of the line -> positive, LEFT -> negative.
-// ADD that number to RIGHT_DRIFT_CM (e.g. 20.4 now; next run ends 3 cm
-// left -> 17.4). Average 2-3 runs if they vary.
-const float RIGHT_DRIFT_CM         = 20.4f;  // measured 14 Dec: slow right curve
-const float DRIFT_MEASURED_OVER_CM = 360.0f;
-// a slow curve: sideways y = k*s^2/2 -> k = 2y/L^2 (rad per cm); as a
-// left-right wheel difference that is TRACK * k per cm driven (set below)
 
 // ---------------- CHASSIS & CONE GEOMETRY ----------------
 // Chassis diameter = 14.0 cm -> radius = 7.0 cm
@@ -191,8 +99,8 @@ const float DRIFT_MEASURED_OVER_CM = 360.0f;
 //
 // A shallower avoidance angle needs more forward distance to reach the same
 // sideways shift, so detection now starts earlier (45 cm instead of 30 cm).
-const int SLOW_DISTANCE_CM   = 95;  // v6.8: was 70 - slow down earlier, clearly visible
-const int SLOW_RELEASE_CM    = 105; // v6.8: was 80
+const int SLOW_DISTANCE_CM   = 70;  // v5: was 55
+const int SLOW_RELEASE_CM    = 80;  // v5: was 65
 const int DETECT_TRIGGER_CM  = 55;  // v5: was 45 - the smooth arcs need ~44 cm to get 17.5 cm sideways
 const int MIN_VALID_ECHO_CM  = 2;
 const int MAX_VALID_ECHO_CM  = 130;
@@ -201,7 +109,7 @@ const float CHASSIS_RADIUS_CM    = 7.0f;  // Half of 14 cm chassis diameter
 const float CONE_HALF_WIDTH_CM   = 5.0f;  // v4: half of the 10 cm obstacle width
 const float CONE_DEPTH_CM        = 10.0f; // v4: obstacle length along the direction of travel
 const float MIN_OBSTACLE_GAP_CM  = 4.0f;  // At least 4 cm gap between chassis and cone
-const float SAFETY_MARGIN_CM     = 5.0f;  // v6.5: was 4.0 - a bit more room at the higher speed
+const float SAFETY_MARGIN_CM     = 4.0f;  // v6: was 1.5 - arcs lag the plan, and a mid-arc stop adds a little
 
 // ---- Arc shape (main tuning knobs for the avoidance path) ----
 // Smaller angle = flatter, less steep path. 45 = old behaviour. Try 25 - 35.
@@ -235,10 +143,6 @@ const int   MAX_HEADING_FIXES      = 2;
 // wheel distance difference = track * angle(rad)
 const float TRACK_WIDTH_CM = DIFF_CM_PER_45_DEG / (PI / 4.0f);
 
-// v6.2: left-right difference to add per cm driven, to cancel the slow curve
-const float DRIFT_LR_PER_CM = TRACK_WIDTH_CM * 2.0f * RIGHT_DRIFT_CM
-                            / (DRIFT_MEASURED_OVER_CM * DRIFT_MEASURED_OVER_CM);
-
 // ---- v5: heading trim ----
 // Leave at 0. If, started from the jig, the robot STILL ends consistently on
 // one side, set: HEADING_TRIM_DEG = offset_cm / 7.8  (446.8 cm course)
@@ -268,7 +172,7 @@ void clearObstacleHistory() {
 
 // ---------------- STOP RAMP ----------------
 const int STOP_RAMP_STEPS = 8;
-const int STOP_RAMP_DELAY = 8;   // v6.3: was 4 - gentler final cut-off (64 ms)
+const int STOP_RAMP_DELAY = 4;
 
 // ---------------- ENCODER COUNTS ----------------
 volatile long leftTicks  = 0;
@@ -420,42 +324,6 @@ float getTargetStopDistance() {
   return max(0.0f, target);
 }
 
-// v6.2: how much the PID must "bend" the straight line at this point of the
-// course (grows with distance driven, so the correction is a gentle curve)
-float driftBiasCm() {
-  return DRIFT_LR_PER_CM * courseProgressCm;
-}
-
-// v6.4: steering to bring the robot back onto the line (as an L-R difference)
-// headingCm = estimated heading as L-R difference (+ve = pointing right)
-float lineHoldCm(float headingCm, float dsCm) {
-  lateralCm += dsCm * (headingCm / TRACK_WIDTH_CM);   // y += ds * angle
-  float corr = TRACK_WIDTH_CM * lateralCm / LINE_LOOKAHEAD_CM;
-  return constrain(corr, -LINE_MAX_CORR_CM, LINE_MAX_CORR_CM);
-}
-
-// v6.2: soft start - limit the speed while it builds up after standstill
-int softStartSpeed(int wanted, unsigned long sinceStartMs) {
-  if (sinceStartMs >= RAMP_UP_MS || wanted <= START_PWM) return wanted;
-  return START_PWM + (int)((long)(wanted - START_PWM) * (long)sinceStartMs / (long)RAMP_UP_MS);
-}
-
-// v6.3: move the speed towards the wanted value gradually (no jumps)
-void resetSlew(float startSpeed) {
-  smoothSpeed = startSpeed;
-  lastSlewMs  = millis();
-}
-int slewSpeed(int wanted) {
-  unsigned long now = millis();
-  float maxStep  = SPEED_SLEW_PWM_PER_S * (now - lastSlewMs) / 1000.0f;
-  float maxDown  = SPEED_SLEW_DOWN_PWM_PER_S * (now - lastSlewMs) / 1000.0f;   // v6.7
-  lastSlewMs = now;
-  if (wanted > smoothSpeed + maxStep)      smoothSpeed += maxStep;
-  else if (wanted < smoothSpeed - maxDown) smoothSpeed -= maxDown;
-  else                                     smoothSpeed = wanted;
-  return (int)(smoothSpeed + 0.5f);
-}
-
 // =====================================================
 // ULTRASONIC SENSOR (CONTINUOUS POLLING)
 // =====================================================
@@ -518,15 +386,9 @@ void calculateStraightSpeedsPID(
   int &rightSpeed
 ) {
   unsigned long now = micros();
-  // v6.3: steer at a fixed 100 Hz; in between keep the current motor power
-  if (now - lastPidMicros < PID_PERIOD_US && (currentLeftPWM > 0 || currentRightPWM > 0)) {
-    leftSpeed  = currentLeftPWM;
-    rightSpeed = currentRightPWM;
-    return;
-  }
   float dt = (now - lastPidMicros) / 1000000.0f;
   if (dt <= 0.0f || dt > 0.1f) {
-    dt = 0.01f;
+    dt = 0.005f;
   }
   lastPidMicros = now;
 
@@ -553,12 +415,6 @@ void calculateStraightSpeedsPID(
 
   leftSpeed  = (int)constrain(rawLeft,  0.0f, 255.0f);
   rightSpeed = (int)constrain(rawRight, 0.0f, 255.0f);
-
-  // v6.3: each wheel's power may only change a little per update (when moving)
-  if (currentLeftPWM > 0 && currentRightPWM > 0) {
-    leftSpeed  = constrain(leftSpeed,  currentLeftPWM  - MAX_WHEEL_STEP_PWM, currentLeftPWM  + MAX_WHEEL_STEP_PWM);
-    rightSpeed = constrain(rightSpeed, currentRightPWM - MAX_WHEEL_STEP_PWM, currentRightPWM + MAX_WHEEL_STEP_PWM);
-  }
 }
 
 // =====================================================
@@ -744,7 +600,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   long l0, r0;
   getEncoderCounts(l0, r0);
   float h0 = ((l0 / LEFT_TICKS_PER_CM) - (r0 / RIGHT_TICKS_PER_CM)) * DISTANCE_CORRECTION_FACTOR
-           + headingBiasCm + HEADING_TRIM_CM + driftBiasCm();   // v6.2: + drift
+           + headingBiasCm + HEADING_TRIM_CM;
 
   float savedIntegral   = pidIntegral;                // learned motor mismatch
   float progressAtStart = courseProgressCm;
@@ -757,10 +613,6 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   unsigned long startMs = millis();
   unsigned long lastMs  = startMs;
   float lc = 0, rc = 0;
-  float arcPrevS = 0.0f;              // v6.4
-  bool restarting = false;            // v6.2: soft start after a stop in the arc
-  unsigned long restartMs = 0;
-  resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3: continue from the current speed
 
   while (true) {
     if (millis() - startMs > 20000) {   // (real manoeuvre takes ~4 s)
@@ -777,7 +629,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
 
     // v6: scheduled stop DURING the arc - stop where we are, wait 1 s, carry on
     if (!distanceMode && stopsDone < NUMBER_OF_STOPS && activeDrivingTime >= DRIVE_TIME) {
-      smoothStopMotors();                    // v6.2: was stopMotors() (sudden)
+      stopMotors();
       stopsDone++;
       Serial.println();
       Serial.print("SCHEDULED STOP ");
@@ -794,9 +646,6 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
       startMs += STOP_TIME;                  // the stop does not count towards the timeout
       lastMs        = millis();
       lastPidMicros = micros();              // no derivative spike after the pause
-      restarting = true;                     // v6.2: build the speed up again
-      restartMs  = millis();
-      resetSlew(START_PWM);                  // v6.3
     }
 
     long l, r;
@@ -804,11 +653,6 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
     lc = ((l - l0) / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
     rc = ((r - r0) / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
     float sCm = 0.5f * (lc + rc);
-    // v6.4: track the real sideways position through the arc too; the plan
-    // ends on the line, so whatever is left over is corrected by the line hold
-    float driftArc = DRIFT_LR_PER_CM * sCm;   // v6.4: the drift keeps acting during the arc
-    lateralCm += (sCm - arcPrevS) * ((lc - rc + h0 + driftArc) / TRACK_WIDTH_CM);
-    arcPrevS = sCm;
     if (sCm >= totalCm) break;
 
     // Where are we in the profile?
@@ -823,23 +667,8 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
     else if (segD1[seg] < segD0[seg]) pidFeedforward =  ffPwm;
     else                              pidFeedforward = 0.0f;
 
-    // v6.2: arc speed - slow down before a stop that falls in the arc,
-    // build up again after it
-    int arcSpeed = LEG_SPEED;
-    if (!distanceMode && stopsDone < NUMBER_OF_STOPS && activeDrivingTime < DRIVE_TIME) {
-      unsigned long remainingTime = DRIVE_TIME - activeDrivingTime;
-      if (remainingTime <= DECEL_TIME) {
-        int decelSpeed = (int)(((long)LEG_SPEED * remainingTime) / DECEL_TIME);
-        arcSpeed = max(MIN_DECEL_SPEED, decelSpeed);
-      }
-    }
-    if (restarting) arcSpeed = softStartSpeed(arcSpeed, millis() - restartMs);
-    arcSpeed = slewSpeed(arcSpeed);          // v6.3: no speed jumps in the arc
-    // the curve feed-forward scales with the speed
-    pidFeedforward = pidFeedforward * arcSpeed / (float)LEG_SPEED;
-
     int lPwm, rPwm;
-    calculateStraightSpeedsPID(lc + h0 + driftArc - targetD, rc, arcSpeed, lPwm, rPwm);   // v6.4: + drift
+    calculateStraightSpeedsPID(lc + h0 - targetD, rc, LEG_SPEED, lPwm, rPwm);
     setMotors(lPwm, rPwm, false, false);
   }
 
@@ -847,15 +676,12 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   pidMaxCorrRatio = MAX_CORRECTION_RATIO;
 
   // Remaining heading error is handed to the straight-line PID
-  float endErrCm = (lc - rc) + h0 + DRIFT_LR_PER_CM * arcPrevS;   // v6.4: + drift during the arc
+  float endErrCm = (lc - rc) + h0;
   avoidHeadingCm = endErrCm;
+  headingBiasCm  = endErrCm - HEADING_TRIM_CM;
 
   // Progress counts only FORWARD travel along the route
   courseProgressCm = progressAtStart + 2.0f * outForwardCm + sideLegCm;
-
-  // v6.4: the drift term is added again by the straight-line PID, so take it
-  // out here (it was counted twice before -> small turn after the obstacle)
-  headingBiasCm  = endErrCm - HEADING_TRIM_CM - driftBiasCm();
 
   resetEncoders();
   resetPID();
@@ -917,17 +743,9 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     getEncoderCounts(previousLeft, previousRight);
     float lc = (previousLeft / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
     float rc = (previousRight / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
-    pidPrevError  = (lc + headingBiasCm + HEADING_TRIM_CM + driftBiasCm()) - rc;   // v6.2: + drift
+    pidPrevError  = (lc + headingBiasCm + HEADING_TRIM_CM) - rc;
     lastPidMicros = micros();
   }
-  unsigned long segmentStartMs = millis();   // v6.2: soft start from here
-  float linePrevS;                           // v6.4: distance at the last line-hold update
-  {
-    long l0, r0;
-    getEncoderCounts(l0, r0);
-    linePrevS = ticksToCorrectedCm(l0, r0);
-  }
-  resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3
 
   unsigned long activeDrivingTime = 0;
   unsigned long previousTime      = millis();
@@ -983,8 +801,6 @@ void driveCourse(int segmentNumber, bool distanceMode) {
       previousLeft  = 0;
       previousRight = 0;
       previousTime  = millis();
-      resetSlew((currentLeftPWM + currentRightPWM) / 2.0f);  // v6.3: carry on from the arc speed
-      linePrevS = 0.0f;                      // v6.4: encoders were reset
 
       if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
         break;
@@ -1010,27 +826,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
       break;
     }
 
-    // v6.5: safety - finish line reached before all 3 stops: stop here
-    if (!distanceMode && courseProgressCm >= stopTargetCm) {
-      finalPhase = true;
-      Serial.println("FINISH REACHED BEFORE ALL STOPS - lower BASE_SPEED");
-      break;
-    }
-
-    int cruise = distanceMode ? FINAL_SPEED : BASE_SPEED;   // v6.7: final dash after the 3rd stop
-
-    // v6.7: catch-up - keep the stops on plan: behind (obstacle) -> faster,
-    // ahead (fresh battery) -> a little slower, so the 3rd stop never ends
-    // up on the finish line
-    if (!distanceMode && !slowMode && millis() - segmentStartMs > RAMP_UP_MS
-        && activeDrivingTime + DECEL_TIME < DRIVE_TIME) {
-      float plannedStopCm = STOP_SPACING_CM * (stopsDone + 1);
-      float timeLeftS = (DRIVE_TIME - activeDrivingTime - DECEL_TIME / 2) / 1000.0f;
-      float neededCmps = (plannedStopCm - courseProgressCm) / timeLeftS;
-      int neededPwm = (int)(PWM_OFFSET + PWM_PER_CMPS * neededCmps);
-      cruise = constrain(neededPwm, CATCHUP_MIN_SPEED, CATCHUP_MAX_SPEED);
-    }
-    int targetSpeed = cruise;
+    int targetSpeed = BASE_SPEED;
     if (slowMode) {
       targetSpeed = SLOW_SPEED;
       setYellowLED();
@@ -1048,20 +844,6 @@ void driveCourse(int segmentNumber, bool distanceMode) {
       }
     }
 
-    // v6.2: slow down smoothly before the finish line
-    if (distanceMode) {
-      float toGo = stopTargetCm - courseProgressCm;
-      if (toGo < FINISH_SLOW_CM) {
-        int finishSpeed = MIN_DECEL_SPEED + (int)((cruise - MIN_DECEL_SPEED) * max(0.0f, toGo) / FINISH_SLOW_CM);   // v6.7: from the dash speed
-        targetSpeed = min(targetSpeed, finishSpeed);
-        setYellowLED();
-      }
-    }
-
-    // v6.2: soft start - reach the speed gradually within 1 s
-    targetSpeed = softStartSpeed(targetSpeed, millis() - segmentStartMs);
-    targetSpeed = slewSpeed(targetSpeed);   // v6.3: every speed change is gradual
-
     long left, right;
     getEncoderCounts(left, right);
 
@@ -1071,12 +853,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     // headingBiasCm makes the PID steer back to the ORIGINAL heading after
     // an avoidance, instead of holding whatever angle the robot ended at
     int leftSpeed, rightSpeed;
-    // v6.4: estimated heading, and the extra steering back onto the line
-    float headingCm = leftCm + headingBiasCm + HEADING_TRIM_CM + driftBiasCm() - rightCm;
-    float sNow = 0.5f * (leftCm + rightCm);
-    float lineCorr = lineHoldCm(headingCm, sNow - linePrevS);
-    linePrevS = sNow;
-    calculateStraightSpeedsPID(leftCm + headingBiasCm + HEADING_TRIM_CM + driftBiasCm() + lineCorr, rightCm, targetSpeed, leftSpeed, rightSpeed);  // v5: + trim, v6.2: + drift, v6.4: + line hold
+    calculateStraightSpeedsPID(leftCm + headingBiasCm + HEADING_TRIM_CM, rightCm, targetSpeed, leftSpeed, rightSpeed);  // v5: + trim
 
     setMotors(leftSpeed, rightSpeed);
   }
@@ -1134,7 +911,7 @@ void setup() {
 
   Serial.println("PDE4446 CONTROLLER READY");
   setRedLED();
-  delay(START_DELAY_MS);   // v6.6: was 5000
+  delay(5000);
   allLEDsOff();
 }
 
