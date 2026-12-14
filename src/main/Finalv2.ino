@@ -2,7 +2,13 @@
 #include <math.h>
 
 // =====================================================
-// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.2
+// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.3
+// v6.3 changes (marked "v6.3") - smoother motion, no jerks:
+//  - SPEED SLEW: every speed change (slow mode, obstacle arc, back to normal)
+//    is now gradual instead of a jump
+//  - STEERING at a fixed 100 Hz with a limit on how fast each wheel's power
+//    may change -> no twitching from single encoder ticks
+//  - gentler final cut-off when stopping
 // v6.2 changes (all marked "v6.2"):
 //  - SOFT START: speed builds up gradually and reaches full speed within 1 s,
 //    at the start and after every stop (also a stop during the obstacle arc)
@@ -108,6 +114,13 @@ const int START_PWM = 78;
 // slow down over the last FINISH_SLOW_CM before the finish line
 const float FINISH_SLOW_CM = 20.0f;
 
+// ---------------- v6.3: SMOOTHING ----------------
+const float SPEED_SLEW_PWM_PER_S = 80.0f;   // max change of the driving speed per second
+const unsigned long PID_PERIOD_US = 10000;  // steering updates every 10 ms (100 Hz)
+const int MAX_WHEEL_STEP_PWM = 8;           // max change of one wheel's PWM per update
+float smoothSpeed = 0.0f;                   // the speed actually used (follows the wanted speed)
+unsigned long lastSlewMs = 0;
+
 // ---------------- v6.2: DRIFT CORRECTION ----------------
 // Run WITHOUT the box, robot centre on the start line, measure where the
 // centre ends:  RIGHT of the line -> positive, LEFT -> negative.
@@ -203,7 +216,7 @@ void clearObstacleHistory() {
 
 // ---------------- STOP RAMP ----------------
 const int STOP_RAMP_STEPS = 8;
-const int STOP_RAMP_DELAY = 4;
+const int STOP_RAMP_DELAY = 8;   // v6.3: was 4 - gentler final cut-off (64 ms)
 
 // ---------------- ENCODER COUNTS ----------------
 volatile long leftTicks  = 0;
@@ -367,6 +380,21 @@ int softStartSpeed(int wanted, unsigned long sinceStartMs) {
   return START_PWM + (int)((long)(wanted - START_PWM) * (long)sinceStartMs / (long)RAMP_UP_MS);
 }
 
+// v6.3: move the speed towards the wanted value gradually (no jumps)
+void resetSlew(float startSpeed) {
+  smoothSpeed = startSpeed;
+  lastSlewMs  = millis();
+}
+int slewSpeed(int wanted) {
+  unsigned long now = millis();
+  float maxStep = SPEED_SLEW_PWM_PER_S * (now - lastSlewMs) / 1000.0f;
+  lastSlewMs = now;
+  if (wanted > smoothSpeed + maxStep)      smoothSpeed += maxStep;
+  else if (wanted < smoothSpeed - maxStep) smoothSpeed -= maxStep;
+  else                                     smoothSpeed = wanted;
+  return (int)(smoothSpeed + 0.5f);
+}
+
 // =====================================================
 // ULTRASONIC SENSOR (CONTINUOUS POLLING)
 // =====================================================
@@ -429,9 +457,15 @@ void calculateStraightSpeedsPID(
   int &rightSpeed
 ) {
   unsigned long now = micros();
+  // v6.3: steer at a fixed 100 Hz; in between keep the current motor power
+  if (now - lastPidMicros < PID_PERIOD_US && (currentLeftPWM > 0 || currentRightPWM > 0)) {
+    leftSpeed  = currentLeftPWM;
+    rightSpeed = currentRightPWM;
+    return;
+  }
   float dt = (now - lastPidMicros) / 1000000.0f;
   if (dt <= 0.0f || dt > 0.1f) {
-    dt = 0.005f;
+    dt = 0.01f;
   }
   lastPidMicros = now;
 
@@ -458,6 +492,12 @@ void calculateStraightSpeedsPID(
 
   leftSpeed  = (int)constrain(rawLeft,  0.0f, 255.0f);
   rightSpeed = (int)constrain(rawRight, 0.0f, 255.0f);
+
+  // v6.3: each wheel's power may only change a little per update (when moving)
+  if (currentLeftPWM > 0 && currentRightPWM > 0) {
+    leftSpeed  = constrain(leftSpeed,  currentLeftPWM  - MAX_WHEEL_STEP_PWM, currentLeftPWM  + MAX_WHEEL_STEP_PWM);
+    rightSpeed = constrain(rightSpeed, currentRightPWM - MAX_WHEEL_STEP_PWM, currentRightPWM + MAX_WHEEL_STEP_PWM);
+  }
 }
 
 // =====================================================
@@ -658,6 +698,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   float lc = 0, rc = 0;
   bool restarting = false;            // v6.2: soft start after a stop in the arc
   unsigned long restartMs = 0;
+  resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3: continue from the current speed
 
   while (true) {
     if (millis() - startMs > 20000) {   // (real manoeuvre takes ~4 s)
@@ -693,6 +734,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
       lastPidMicros = micros();              // no derivative spike after the pause
       restarting = true;                     // v6.2: build the speed up again
       restartMs  = millis();
+      resetSlew(START_PWM);                  // v6.3
     }
 
     long l, r;
@@ -725,6 +767,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
       }
     }
     if (restarting) arcSpeed = softStartSpeed(arcSpeed, millis() - restartMs);
+    arcSpeed = slewSpeed(arcSpeed);          // v6.3: no speed jumps in the arc
     // the curve feed-forward scales with the speed
     pidFeedforward = pidFeedforward * arcSpeed / (float)LEG_SPEED;
 
@@ -808,6 +851,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     lastPidMicros = micros();
   }
   unsigned long segmentStartMs = millis();   // v6.2: soft start from here
+  resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3
 
   unsigned long activeDrivingTime = 0;
   unsigned long previousTime      = millis();
@@ -863,6 +907,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
       previousLeft  = 0;
       previousRight = 0;
       previousTime  = millis();
+      resetSlew((currentLeftPWM + currentRightPWM) / 2.0f);  // v6.3: carry on from the arc speed
 
       if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
         break;
@@ -918,6 +963,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
 
     // v6.2: soft start - reach the speed gradually within 1 s
     targetSpeed = softStartSpeed(targetSpeed, millis() - segmentStartMs);
+    targetSpeed = slewSpeed(targetSpeed);   // v6.3: every speed change is gradual
 
     long left, right;
     getEncoderCounts(left, right);
