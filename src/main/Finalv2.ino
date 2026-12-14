@@ -2,7 +2,13 @@
 #include <math.h>
 
 // =====================================================
-// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.3
+// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.4
+// v6.4 changes (marked "v6.4"):
+//  - course +3 cm (368 cm)
+//  - LINE HOLD: the robot also tracks how far it is sideways from the line
+//    (from the encoder heading) and gently steers back onto it, so small
+//    knocks at the stops no longer leave a 1-3 cm wander in the path
+//  - fix: after the obstacle the drift correction was counted twice
 // v6.3 changes (marked "v6.3") - smoother motion, no jerks:
 //  - SPEED SLEW: every speed change (slow mode, obstacle arc, back to normal)
 //    is now gradual instead of a jump
@@ -69,7 +75,7 @@ const float DISTANCE_CORRECTION_FACTOR = 1.00; // Multiply measured cm (e.g. 0.9
 const float STOP_COAST_COMPENSATION_CM = 2.50; // Stop early by cm to offset coasting
 
 // ---------------- COURSE SETTINGS ----------------
-const float COURSE_DISTANCE_CM = 365;
+const float COURSE_DISTANCE_CM = 368;   // v6.4: was 365 (+3 cm)
 
 const unsigned long DRIVE_TIME = 3000;
 const unsigned long STOP_TIME  = 1000;
@@ -119,6 +125,14 @@ const float SPEED_SLEW_PWM_PER_S = 80.0f;   // max change of the driving speed p
 const unsigned long PID_PERIOD_US = 10000;  // steering updates every 10 ms (100 Hz)
 const int MAX_WHEEL_STEP_PWM = 8;           // max change of one wheel's PWM per update
 float smoothSpeed = 0.0f;                   // the speed actually used (follows the wanted speed)
+
+// ---------------- v6.4: LINE HOLD ----------------
+// Sideways position is estimated from the heading: y += distance * angle.
+// The robot steers back onto the line as if aiming at a point LINE_LOOKAHEAD_CM
+// ahead on it (bigger = gentler). The correction is limited to a few degrees.
+const float LINE_LOOKAHEAD_CM   = 50.0f;
+const float LINE_MAX_CORR_CM    = 2.0f;     // max extra L-R steering (~8 deg)
+float lateralCm = 0.0f;                     // estimated sideways offset, +ve = right of the line
 unsigned long lastSlewMs = 0;
 
 // ---------------- v6.2: DRIFT CORRECTION ----------------
@@ -372,6 +386,14 @@ float getTargetStopDistance() {
 // course (grows with distance driven, so the correction is a gentle curve)
 float driftBiasCm() {
   return DRIFT_LR_PER_CM * courseProgressCm;
+}
+
+// v6.4: steering to bring the robot back onto the line (as an L-R difference)
+// headingCm = estimated heading as L-R difference (+ve = pointing right)
+float lineHoldCm(float headingCm, float dsCm) {
+  lateralCm += dsCm * (headingCm / TRACK_WIDTH_CM);   // y += ds * angle
+  float corr = TRACK_WIDTH_CM * lateralCm / LINE_LOOKAHEAD_CM;
+  return constrain(corr, -LINE_MAX_CORR_CM, LINE_MAX_CORR_CM);
 }
 
 // v6.2: soft start - limit the speed while it builds up after standstill
@@ -696,6 +718,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   unsigned long startMs = millis();
   unsigned long lastMs  = startMs;
   float lc = 0, rc = 0;
+  float arcPrevS = 0.0f;              // v6.4
   bool restarting = false;            // v6.2: soft start after a stop in the arc
   unsigned long restartMs = 0;
   resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3: continue from the current speed
@@ -742,6 +765,11 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
     lc = ((l - l0) / LEFT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
     rc = ((r - r0) / RIGHT_TICKS_PER_CM) * DISTANCE_CORRECTION_FACTOR;
     float sCm = 0.5f * (lc + rc);
+    // v6.4: track the real sideways position through the arc too; the plan
+    // ends on the line, so whatever is left over is corrected by the line hold
+    float driftArc = DRIFT_LR_PER_CM * sCm;   // v6.4: the drift keeps acting during the arc
+    lateralCm += (sCm - arcPrevS) * ((lc - rc + h0 + driftArc) / TRACK_WIDTH_CM);
+    arcPrevS = sCm;
     if (sCm >= totalCm) break;
 
     // Where are we in the profile?
@@ -772,7 +800,7 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
     pidFeedforward = pidFeedforward * arcSpeed / (float)LEG_SPEED;
 
     int lPwm, rPwm;
-    calculateStraightSpeedsPID(lc + h0 - targetD, rc, arcSpeed, lPwm, rPwm);
+    calculateStraightSpeedsPID(lc + h0 + driftArc - targetD, rc, arcSpeed, lPwm, rPwm);   // v6.4: + drift
     setMotors(lPwm, rPwm, false, false);
   }
 
@@ -780,12 +808,15 @@ bool avoidAndReturnToPath(int detectedDistCm, unsigned long &activeDrivingTime, 
   pidMaxCorrRatio = MAX_CORRECTION_RATIO;
 
   // Remaining heading error is handed to the straight-line PID
-  float endErrCm = (lc - rc) + h0;
+  float endErrCm = (lc - rc) + h0 + DRIFT_LR_PER_CM * arcPrevS;   // v6.4: + drift during the arc
   avoidHeadingCm = endErrCm;
-  headingBiasCm  = endErrCm - HEADING_TRIM_CM;
 
   // Progress counts only FORWARD travel along the route
   courseProgressCm = progressAtStart + 2.0f * outForwardCm + sideLegCm;
+
+  // v6.4: the drift term is added again by the straight-line PID, so take it
+  // out here (it was counted twice before -> small turn after the obstacle)
+  headingBiasCm  = endErrCm - HEADING_TRIM_CM - driftBiasCm();
 
   resetEncoders();
   resetPID();
@@ -851,6 +882,12 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     lastPidMicros = micros();
   }
   unsigned long segmentStartMs = millis();   // v6.2: soft start from here
+  float linePrevS;                           // v6.4: distance at the last line-hold update
+  {
+    long l0, r0;
+    getEncoderCounts(l0, r0);
+    linePrevS = ticksToCorrectedCm(l0, r0);
+  }
   resetSlew(currentLeftPWM > 0 ? (currentLeftPWM + currentRightPWM) / 2.0f : START_PWM);  // v6.3
 
   unsigned long activeDrivingTime = 0;
@@ -908,6 +945,7 @@ void driveCourse(int segmentNumber, bool distanceMode) {
       previousRight = 0;
       previousTime  = millis();
       resetSlew((currentLeftPWM + currentRightPWM) / 2.0f);  // v6.3: carry on from the arc speed
+      linePrevS = 0.0f;                      // v6.4: encoders were reset
 
       if (!distanceMode && activeDrivingTime >= DRIVE_TIME) {
         break;
@@ -974,7 +1012,12 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     // headingBiasCm makes the PID steer back to the ORIGINAL heading after
     // an avoidance, instead of holding whatever angle the robot ended at
     int leftSpeed, rightSpeed;
-    calculateStraightSpeedsPID(leftCm + headingBiasCm + HEADING_TRIM_CM + driftBiasCm(), rightCm, targetSpeed, leftSpeed, rightSpeed);  // v5: + trim, v6.2: + drift
+    // v6.4: estimated heading, and the extra steering back onto the line
+    float headingCm = leftCm + headingBiasCm + HEADING_TRIM_CM + driftBiasCm() - rightCm;
+    float sNow = 0.5f * (leftCm + rightCm);
+    float lineCorr = lineHoldCm(headingCm, sNow - linePrevS);
+    linePrevS = sNow;
+    calculateStraightSpeedsPID(leftCm + headingBiasCm + HEADING_TRIM_CM + driftBiasCm() + lineCorr, rightCm, targetSpeed, leftSpeed, rightSpeed);  // v5: + trim, v6.2: + drift, v6.4: + line hold
 
     setMotors(leftSpeed, rightSpeed);
   }
