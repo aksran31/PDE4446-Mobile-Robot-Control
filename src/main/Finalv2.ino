@@ -2,7 +2,13 @@
 #include <math.h>
 
 // =====================================================
-// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.4
+// PDE4446 MOTION CONTROL COURSEWORK  -  FINAL v6.5
+// v6.5 changes (marked "v6.5") - faster course:
+//  - driving speed 110 -> 120. The 3 x (3 s + 1 s) is fixed by the brief, so
+//    the only time to win is the last stretch after the 3rd stop: faster
+//    driving puts the 3rd stop closer to the finish (~331 of 368 cm)
+//  - safety: if the finish is reached before all 3 stops (e.g. a much faster
+//    battery), the robot stops at the finish instead of driving past it
 // v6.4 changes (marked "v6.4"):
 //  - course +3 cm (368 cm)
 //  - LINE HOLD: the robot also tracks how far it is sideways from the line
@@ -83,8 +89,9 @@ const unsigned long STOP_TIME  = 1000;
 const int NUMBER_OF_STOPS = 3;
 
 // ---------------- MOTOR SPEEDS & TUNING ----------------
-const int BASE_SPEED  = 110; // v5: was 135 - straightness was calibrated at 110.
-                             //     Raise only after re-checking straightness at the new speed
+const int BASE_SPEED  = 120; // v6.5: was 110 - faster course (stops ~109/220/331 cm).
+                             //     125 = faster still, but the 3rd stop gets within ~20 cm of the finish.
+                             //     Re-check RIGHT_DRIFT_CM after changing this.
 const int SLOW_SPEED  = 90;  // v4: was 75 - left motor stalls below ~70
 const int LEG_SPEED   = 110; // v5: arc speed (inner wheel stays above the left motor's stall point)
 const int PIVOT_SPEED = 90;  // v4: was 72 - outer wheel must clearly turn
@@ -163,7 +170,7 @@ const float CHASSIS_RADIUS_CM    = 7.0f;  // Half of 14 cm chassis diameter
 const float CONE_HALF_WIDTH_CM   = 5.0f;  // v4: half of the 10 cm obstacle width
 const float CONE_DEPTH_CM        = 10.0f; // v4: obstacle length along the direction of travel
 const float MIN_OBSTACLE_GAP_CM  = 4.0f;  // At least 4 cm gap between chassis and cone
-const float SAFETY_MARGIN_CM     = 4.0f;  // v6: was 1.5 - arcs lag the plan, and a mid-arc stop adds a little
+const float SAFETY_MARGIN_CM     = 5.0f;  // v6.5: was 4.0 - a bit more room at the higher speed
 
 // ---- Arc shape (main tuning knobs for the avoidance path) ----
 // Smaller angle = flatter, less steep path. 45 = old behaviour. Try 25 - 35.
@@ -968,6 +975,13 @@ void driveCourse(int segmentNumber, bool distanceMode) {
     }
 
     if (distanceMode && courseProgressCm >= stopTargetCm) {
+      break;
+    }
+
+    // v6.5: safety - finish line reached before all 3 stops: stop here
+    if (!distanceMode && courseProgressCm >= stopTargetCm) {
+      finalPhase = true;
+      Serial.println("FINISH REACHED BEFORE ALL STOPS - lower BASE_SPEED");
       break;
     }
 
