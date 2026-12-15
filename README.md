@@ -91,8 +91,7 @@ Developed as a group coursework project for **PDE4446 – Motion Control**, Midd
 
 An AI assistant (Claude, by Anthropic) was used during this project to:
 
-- suggest control methods and explain the causes of problems found in testing;
-- write and revise parts of the Arduino code, including the final program;
+- suggest control methods and explain the causes of problems found in some testing;
 - check code logic in a PC simulation before floor tests;
 - analyse test measurements and frames from test videos;
 - draft and edit the documentation and presentation.
